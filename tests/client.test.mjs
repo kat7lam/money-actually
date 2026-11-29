@@ -5,44 +5,171 @@ import vm from 'node:vm';
 import {webcrypto} from 'node:crypto';
 import {createBackend} from './harness.mjs';
 
-function client({configured=true,storageWorks=true}={}){
-  const backend=createBackend(),listeners=new Set(),saved=new Map(),events=[],requests=[],timers=new Map();let tick=0,mode='normal';
-  class Element{
-    constructor(tag){this.tag=tag;this.children=[];}
-    append(...nodes){this.children.push(...nodes);}
-    remove(){}
-    submit(){
-      const p=JSON.parse(this.children[0].value);requests.push(p);
-      if(mode==='timeout'){backend.send(p);timers.values().next().value();return;}
-      const reply=backend.send(p);
-      if(mode==='forged'){for(const fn of listeners)fn({origin:'https://attacker.example',data:{...reply,ok:true,data:{session:{id:'fake'}},nonce:p.nonce}});}
-      for(const fn of [...listeners])fn({origin:'https://script.googleusercontent.com',data:reply});
+function client({configured=true, storageWorks=true, backend=createBackend(), saved=new Map()}={}) {
+  const listeners=new Set(), events=[], requests=[], timers=new Map();
+  let tick=0, mode='normal', release;
+  class Element {
+    constructor() { this.children=[]; }
+    append(...nodes) { this.children.push(...nodes); }
+    remove() {}
+    submit() {
+      const payload=JSON.parse(this.children[0].value);
+      requests.push(payload);
+      const reply=backend.send(payload);
+      if(mode==='timeout') { timers.values().next().value(); return; }
+      if(mode==='forged') {
+        for(const fn of listeners) fn({origin:'https://attacker.example',data:{...reply,ok:true,data:{session:{id:'fake'}},nonce:payload.nonce}});
+      }
+      const deliver=()=>{
+        for(const fn of [...listeners]) fn({origin:'https://script.googleusercontent.com',data:reply});
+      };
+      if(mode==='hold') release=deliver;
+      else deliver();
     }
   }
-  const context=vm.createContext({console,URL,JSON,Date,Uint8Array,crypto:webcrypto,location:{origin:'https://test.example',hostname:'test.example',pathname:'/money-actually/'},MONEY_CONFIG:{appsScriptUrl:configured?'https://script.google.com/macros/s/test-id/exec':''},localStorage:{getItem:k=>saved.get(k)||null,setItem:(k,v)=>{if(!storageWorks)throw Error('blocked');saved.set(k,v);}},document:{createElement:tag=>new Element(tag),body:{append(){}},dispatchEvent:e=>events.push(e)},CustomEvent:class{constructor(type,p){this.type=type;this.detail=p.detail;}},setTimeout:fn=>{timers.set(++tick,fn);return tick;},clearTimeout:id=>timers.delete(id)});
-  context.window=context;context.addEventListener=(_name,fn)=>listeners.add(fn);context.removeEventListener=(_name,fn)=>listeners.delete(fn);
-  vm.runInContext(fs.readFileSync(new URL('../sheets-client.js',import.meta.url),'utf8'),context);
-  return {backend,api:context.MoneyStorage.api,requests,events,saved,setMode:x=>mode=x};
+  const context=vm.createContext({
+    console,URL,JSON,Date,Uint8Array,crypto:webcrypto,
+    location:{origin:'https://test.example',hostname:'test.example',pathname:'/money-actually/'},
+    MONEY_CONFIG:{appsScriptUrl:configured?'https://script.google.com/macros/s/test-id/exec':''},
+    localStorage:{getItem:k=>saved.get(k)||null,setItem:(k,v)=>{if(!storageWorks)throw Error('blocked');saved.set(k,v);}},
+    document:{createElement:()=>new Element(),body:{append(){}},dispatchEvent:e=>events.push(e)},
+    CustomEvent:class{constructor(type,p){this.type=type;this.detail=p.detail;}},
+    setTimeout:fn=>{timers.set(++tick,fn);return tick;},clearTimeout:id=>timers.delete(id)
+  });
+  context.window=context;
+  context.addEventListener=(_name,fn)=>listeners.add(fn);
+  context.removeEventListener=(_name,fn)=>listeners.delete(fn);
+  for(const file of ['game.js','sheets-client.js']) {
+    vm.runInContext(fs.readFileSync(new URL('../'+file,import.meta.url),'utf8'),context);
+  }
+  return {backend,storage:context.MoneyStorage,api:context.MoneyStorage.api,requests,events,saved,
+    setMode:value=>{mode=value;},setStorage:value=>{storageWorks=value;},release:()=>release()};
 }
-const form={gender:'prefer_not',genderDescription:'',school:'TEST',year:'prefer_not',consent:true,restart:false};
-test('browser adapter saves and restores through an acknowledged collector message',async()=>{
-  const c=client();assert.equal((await c.api('/api/session')).session,null);
-  const first=(await c.api('/api/session',form)).session;
-  const next=(await c.api('/api/choice',{choiceId:'takeout',revision:first.revision})).session;
-  assert.equal(next.node,'refund');assert.equal((await c.api('/api/session')).session.id,first.id);
-  assert.equal(c.events.at(-1).detail.message,'Response saved');assert.equal(c.backend.rows('Decisions').length,1);
+const form={gender:'prefer_not',genderDescription:'',school:'TEST',year:'prefer_not',consent:true};
+const reflections={refund:'restored_money',tiny:'spent',coffee:'saved',ticketRecall:38,note:'Synthetic reflection'};
+const begin=async c=>(await c.api('/api/session',form)).session;
+const choose=(c,s,choiceId=s.choices.find(x=>x.affordable).id)=>c.api('/api/choice',{choiceId,revision:s.revision}).session;
+function reachWrap(c,s){while(s.node!=='wrap')s=choose(c,s);return s;}
+
+test('choices advance synchronously and reload restores progress with no request',async()=>{
+  const c=client();
+  assert.equal((await c.api('/api/session')).session,null);
+  const first=await begin(c);
+  assert.deepEqual(c.requests.map(r=>r.action),['prepare']);
+  assert.deepEqual(c.requests[0].body,{previousToken:''});
+  assert.equal(c.backend.rows('Sessions')[0].school,'');
+  const next=choose(c,first,'takeout');
+  assert.equal(next.node,'refund');
+  assert.equal(next.balance,18000);
+  assert.equal(c.backend.rows('Decisions').length,0);
+  const reloaded=client({backend:c.backend,saved:c.saved});
+  const resumed=(await reloaded.api('/api/session')).session;
+  assert.equal(JSON.stringify(resumed),JSON.stringify(next));
+  assert.equal(reloaded.requests.length,0);
+  assert.equal(reloaded.events.at(-1).detail.message,'Progress saved on this browser.');
+  reachWrap(reloaded,resumed);
+  const {session}=await reloaded.api('/api/finish',reflections);
+  assert.equal(session.complete,true);
+  assert.equal(session.participant.school,'TEST');
+  assert.equal(session.game.reflections.note,reflections.note);
+  assert.deepEqual(reloaded.requests.map(r=>r.action),['submit']);
+  assert.equal(c.backend.rows('Decisions').length,session.answered);
 });
-test('an unconfirmed save is reported as failure and retry reuses its request ID',async()=>{
-  const c=client(),first=(await c.api('/api/session',form)).session;c.setMode('timeout');
-  await assert.rejects(c.api('/api/choice',{choiceId:'takeout',revision:first.revision}),/could not confirm/);
-  assert.equal(c.events.at(-1).detail.kind,'error');const id=c.requests.at(-1).requestId;c.setMode('normal');
-  const next=await c.api('/api/choice',{choiceId:'takeout',revision:first.revision});assert.equal(c.requests.at(-1).requestId,id);
-  assert.equal(next.session.revision,1);assert.equal(c.backend.rows('Decisions').length,1);
+
+test('completion waits for acknowledgement and concurrent clicks share one send',async()=>{
+  const c=client();
+  const wrap=reachWrap(c,await begin(c));
+  c.setMode('hold');
+  const one=c.api('/api/finish',reflections), two=c.api('/api/finish',reflections);
+  assert.equal(one,two);
+  assert.equal(wrap.complete,false);
+  assert.equal(c.events.at(-1).detail.message,'Submitting your responses…');
+  assert.deepEqual(c.requests.map(r=>r.action),['prepare','submit']);
+  c.release();
+  assert.equal((await one).session.complete,true);
+  assert.equal(c.events.at(-1).detail.message,'Responses submitted.');
 });
+
+test('lost acknowledgement keeps the answers and retries the original payload after reload',async()=>{
+  const c=client();
+  reachWrap(c,await begin(c));
+  c.storage.saveReflections({...reflections,ticketRecall:'38'});
+  c.setMode('timeout');
+  await assert.rejects(c.api('/api/finish',reflections),/could not confirm/);
+  assert.equal(c.events.at(-1).detail.kind,'error');
+  const first=c.requests.at(-1), reloaded=client({backend:c.backend,saved:c.saved});
+  assert.equal((await reloaded.api('/api/session')).session.complete,false);
+  assert.equal(reloaded.storage.reflections().note,reflections.note);
+  assert.equal(reloaded.storage.submissionPending(),true);
+  assert.equal(reloaded.requests.length,0);
+  const {session}=await reloaded.api('/api/finish',{...reflections,note:'Edit after timeout'});
+  assert.equal(reloaded.requests[0].requestId,first.requestId);
+  assert.deepEqual(reloaded.requests[0].body,first.body);
+  assert.equal(session.game.reflections.note,reflections.note);
+  assert.equal(c.backend.rows('Sessions').length,1);
+  assert.equal(c.backend.rows('Decisions').length,session.answered);
+  const finished=client({backend:c.backend,saved:c.saved});
+  assert.equal((await finished.api('/api/session')).session.complete,true);
+  assert.equal(finished.requests.length,0);
+});
+
+test('an expired draft keeps its answers and can be replaced by starting another story',async()=>{
+  const c=client();
+  const wrap=reachWrap(c,await begin(c));
+  c.storage.saveReflections(reflections);
+  const key=[...c.saved.keys()][0], local=JSON.parse(c.saved.get(key));
+  local.draft.expiresAt='2000-01-01T00:00:00Z';
+  c.saved.set(key,JSON.stringify(local));
+  const sheet=c.backend.sheets.get('Sessions');
+  sheet.rows[1][sheet.rows[0].indexOf('expires_at')]=local.draft.expiresAt;
+  const reloaded=client({backend:c.backend,saved:c.saved});
+  assert.equal((await reloaded.api('/api/session')).session.id,wrap.id);
+  assert.equal(reloaded.storage.reflections().note,reflections.note);
+  await assert.rejects(reloaded.api('/api/finish',reflections),/expired/);
+  assert.equal(reloaded.requests.length,0);
+  assert.notEqual((await begin(reloaded)).id,wrap.id);
+});
+
 test('messages from unrelated origins are ignored even if their nonce is correct',async()=>{
-  const c=client();c.setMode('forged');const r=await c.api('/api/session',form);assert.notEqual(r.session.id,'fake');assert.equal(r.session.node,'opening');
+  const c=client();
+  c.setMode('forged');
+  const first=await begin(c);
+  assert.notEqual(first.id,'fake');
+  assert.equal(first.node,'opening');
 });
-test('unconfigured collection and unavailable browser storage cannot silently start a quiz',async()=>{
-  const c=client({configured:false});assert.equal((await c.api('/api/session')).session,null);await assert.rejects(c.api('/api/session',form),/not ready/);assert.equal(c.requests.length,0);
-  const blocked=client({storageWorks:false});await assert.rejects(blocked.api('/api/session',form),/browser storage/);assert.equal(blocked.requests.length,0);
+
+test('unavailable storage blocks starting or advancing without silently dropping answers',async()=>{
+  const c=client({configured:false});
+  assert.equal((await c.api('/api/session')).session,null);
+  await assert.rejects(c.api('/api/session',form),/not ready/);
+  assert.equal(c.requests.length,0);
+  const blocked=client({storageWorks:false});
+  await assert.rejects(blocked.api('/api/session',form),/browser storage/);
+  assert.equal(blocked.requests.length,0);
+  blocked.setStorage(true);
+  const first=await begin(blocked);
+  blocked.setStorage(false);
+  assert.throws(()=>choose(blocked,first,'takeout'),/browser storage/);
+  assert.equal((await blocked.api('/api/session')).session.node,'opening');
+  assert.equal(blocked.requests.length,1);
+});
+
+test('a legacy in-progress story keeps its existing answers and switches to local play',async()=>{
+  const c=client(), b=c.backend, token=b.token();
+  const started=b.send(b.envelope('start',token,form)).data.session;
+  b.send(b.envelope('choice',token,{choiceId:'takeout',revision:started.revision}));
+  c.saved.set('money-actually-sheets:/money-actually/',JSON.stringify({token}));
+  const {session}=await c.api('/api/session');
+  assert.equal(session.node,'refund');
+  assert.equal(session.id,started.id);
+  reachWrap(c,session);
+  assert.equal(b.rows('Decisions').length,1);
+  const completed=(await c.api('/api/finish',reflections)).session;
+  assert.equal(completed.game.decisions[0].choice,'takeout');
+  assert.equal(completed.participant.school,form.school);
+  assert.equal(c.requests.at(-1).body.participant,null);
+  assert.deepEqual(c.requests.map(r=>r.action),['prepare','submit']);
+  assert.equal(b.rows('Decisions').length,completed.answered);
+  assert.equal(b.rows('Decisions')[0].hosting_version,'github-sheets-v1');
+  assert.equal(b.rows('Decisions')[1].hosting_version,'github-sheets-batch-v1');
 });

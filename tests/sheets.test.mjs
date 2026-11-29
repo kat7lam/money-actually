@@ -74,3 +74,84 @@ test('GitHub package uses relative assets and no original same-origin API reques
   assert.ok(!/src="\/|href="\/(?!\/)/.test(html));
   const app=fs.readFileSync(new URL('../app.js',import.meta.url),'utf8');assert.ok(!app.includes('fetch(path'));assert.ok(!app.includes('/api/map.svg'));assert.ok(!app.includes('/signin-with-chatgpt'));
 });
+
+function prepare(b,token=b.token(),body={}){
+  const response=b.send(b.envelope('prepare',token,body));
+  assert.equal(response.ok,true,response.error);
+  return {token,...response.data};
+}
+
+function batchBody(b,draft,route={}){
+  const g=JSON.parse(JSON.stringify(draft.game)),choices=[];
+  while(g.node!=='wrap'){
+    const choiceId=route[g.node]||b.context.MoneyGame.choices(g).find(c=>c.affordable).id;
+    const entry={state:g.node,choiceId,responseMs:100,elapsedMs:(choices.length+1)*100};
+    b.context.MoneyGame.advanceBatch(g,entry,draft.rolls,draft.startedAt);
+    choices.push(entry);
+  }
+  const {restart,...participant}=demographics;
+  return {game:g,body:{revision:draft.revision,participant,choices,reflections:{ticketRecall:38,note:'Synthetic batch response'}}};
+}
+
+test('assignment retry keeps its conditions, rolls and global sequence without saving answers',()=>{
+  const b=createBackend(),first=prepare(b),again=prepare(b,first.token),legacy=start(b),third=prepare(b);
+  assert.deepEqual(again,first);
+  assert.equal(first.game.character,'Julia');
+  assert.equal(legacy.session.character,'John');
+  assert.equal(third.game.character,'Julia');
+  const rows=b.rows('Sessions');
+  assert.deepEqual(rows.map(r=>r.assignment_sequence),[1,2,3]);
+  assert.equal(rows[0].gender,'');
+  assert.equal(rows[0].school,'');
+  assert.equal(JSON.parse(rows[0].game_json).decisions.length,0);
+  assert.equal(b.rows('Decisions').length,0);
+  assert.match(b.context.doGet().html,/data-collector-version="github-sheets-batch-v1"/);
+});
+
+test('batch validation rejects a changed route, bad timings, unaffordable choices and client-provided outcomes',()=>{
+  const b=createBackend(),draft=prepare(b);
+  const {body}=batchBody(b,draft,{opening:'tickets',refund:'statement',earn_shift:'pass'});
+  const changedChoice=(i,update)=>body.choices.map((choice,n)=>i===n?{...choice,...update}:choice);
+  const attempts=[
+    {...body,choices:body.choices.slice(0,-1)},
+    {...body,choices:changedChoice(0,{state:'refund'})},
+    {...body,choices:changedChoice(0,{elapsedMs:900000000})},
+    {...body,choices:changedChoice(0,{responseMs:101})},
+    {...body,choices:changedChoice(3,{choiceId:'sushi'})},
+    {...body,choices:changedChoice(0,{balance:900000})},
+    {...body,reflections:{refund:'invented'}},
+    {...body,participant:{...body.participant,consent:false}},
+    {...body,rolls:{lottery:0,investment:0}}
+  ];
+  for(const attempt of attempts) assert.equal(b.send(b.envelope('submit',draft.token,attempt)).status,400);
+  assert.equal(b.send(b.envelope('submit',draft.token,{...body,revision:999})).status,409);
+  assert.equal(b.rows('Decisions').length,0);
+  assert.equal(b.rows('Sessions')[0].revision,0);
+  assert.equal(b.rows('Sessions')[0].gender,'');
+  assert.equal(b.send(b.envelope('submit',draft.token,body)).ok,true);
+});
+
+test('both chance reveals are replayed from the assignment and retries repair records without duplicating them',()=>{
+  const b=createBackend();
+  b.context.random_=()=>0.1;
+  const draft=prepare(b);
+  const {body,game}=batchBody(b,draft,{fork:'club',lottery:'ticket',after_lottery:'invest'});
+  const request=b.envelope('submit',draft.token,body);
+  b.context.random_=()=>{throw Error('A final submission must use the assigned rolls');};
+  b.failNextDecisionWrite();
+  assert.equal(b.send(request).ok,false);
+  assert.equal(b.rows('Sessions')[0].complete,true);
+  assert.equal(b.rows('Decisions').length,0);
+  const retry=b.send(request);
+  assert.equal(retry.ok,true,retry.error);
+  const session=retry.data.session,decisions=b.rows('Decisions');
+  assert.equal(session.balance,game.balance);
+  assert.deepEqual(decisions.filter(d=>d.chance_result).map(d=>d.chance_payout_usd),[200,500]);
+  assert.ok(decisions.every(d=>d.complete&&d.ticket_recall_usd===38&&d.response_ms===100));
+  assert.equal(session.game.batchRolls,undefined);
+  assert.equal(session.game.batchSubmissionHash,undefined);
+  assert.deepEqual(b.send(b.envelope('submit',draft.token,body)).data.session,session);
+  assert.equal(b.send(b.envelope('submit',draft.token,{...body,reflections:{note:'Different'}})).status,409);
+  assert.equal(b.rows('Decisions').length,body.choices.length);
+  assert.equal(b.rows('Sessions').length,1);
+});

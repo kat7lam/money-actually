@@ -46,18 +46,18 @@ All website assets use relative paths, so a repository subfolder works. `.nojeky
 ## 3. Check saving before inviting participants
 
 1. Open the GitHub URL in a private/incognito window.
-2. Start a clearly labeled **test** session and select one answer.
-3. Wait for **Response saved**. Check that **Sessions** contains the session and **Decisions** contains the answer.
-4. Reload the quiz. Confirm that the same character, scene, and budget return.
-5. Finish the story. Confirm that `complete` becomes `TRUE`, final reflections appear in Decisions, and the score is populated.
+2. Start a clearly labeled **test** session and select one answer. **Sessions** should contain an assignment, with no demographics yet and no rows for this session in **Decisions**.
+3. Reload the quiz. Confirm that the same character, scene, and budget return.
+4. Finish the story, enter a test reflection, and select **Submit responses**. Wait for **Responses submitted** and the receipt.
+5. Check that `complete` becomes `TRUE`, all choices and the test reflection appear in Decisions, and the score is populated.
 6. Record the test session's ID and exclude it from analysis. Use a separate test spreadsheet/deployment if you want production data to start entirely clean.
 
 The save connection and Google authorization still need this live check in your account. Automated tests and a local simulated collector are included; they cannot verify your Google deployment permissions.
 
 ## 4. View and export responses
 
-- **Sessions:** one row per started session, including incomplete sessions, demographics, assignment, latest progress, completion, score, and full game JSON.
-- **Decisions:** one row per answer, with choice text, amounts, condition, budget before/after, timing, chance outcomes, and final reflections when submitted.
+- **Sessions:** one row per assignment. For new sessions, demographics, progress, completion, and scores arrive together at submission.
+- **Decisions:** one row per submitted answer, with choice text, amounts, condition, budget before/after, timing, chance outcomes, and final reflections. Older sessions can include choices saved before submission.
 - To download a CSV, open the relevant tab in Sheets and choose **File → Download → Comma-separated values (.csv)**.
 - Group Decisions rows by `session_id`. An unfinished participant has `complete = FALSE`.
 - The participant's **Download my responses** button remains available after completing the quiz.
@@ -71,11 +71,10 @@ Public aggregate charts retain the original minimum of 10 sessions and 5 in each
 
 ## Important details for this export
 
-- Each step is written to Google Sheets before the website acknowledges it. A failed or timed-out request shows a save error. Retrying the same request does not double-charge the budget or create another decision.
-- Incomplete sessions are retained. Closing the browser does not withdraw or delete previously saved answers, matching the existing consent text.
-- The browser keeps a random session credential so a participant can resume for seven days. Raw credentials are not stored in Sheets; only hashes are stored. Clearing browser storage or changing devices can create another apparent participant.
+- After the initial assignment, choices and reflections are saved in this browser. Submission sends the full route and reflection answers to Apps Script. The receipt appears after the collector confirms the write. Retrying an unconfirmed submission reuses the same answers and leaves one set of records.
+- The browser keeps a random credential for resuming and submitting an assignment for seven days. Sheets stores credential hashes. Clearing browser data or switching devices loses access to that browser's unsubmitted answers.
 - The Google Sheet is authoritative. The `Sessions.game_json` value contains the full saved state. If writing the Decisions view is interrupted, retrying or restoring the session repairs it.
-- `response_ms` measures time in the browser from receiving a scene until selecting an answer, including time away while the page is open. The full game JSON also retains `serverElapsedMs`. This differs from the original server-only timing; the export is labeled `hosting_version = github-sheets-v1` so you can keep versions separate.
+- `response_ms` measures time in the browser from displaying a scene until selecting an answer. For local play, `answered_at` is estimated from the assignment time and elapsed time in the browser. Decisions made in the new flow use `hosting_version = github-sheets-batch-v1`. Older server-saved steps retain their existing timing fields and version.
 - This is intended for a modest college study. Apps Script quotas and spreadsheet reads/writes can limit performance with many simultaneous participants. The public submission endpoint is not bot-proof. An origin allowlist is a deployment check, not authentication; browsers can read the public deployment URL.
 - No existing responses were copied into this download. Existing ChatGPT Site data stays with that site. Its owner-only [research desk](https://money-actually-college.kate77lam.chatgpt.site/research) remains the place to export the existing data.
 
@@ -85,7 +84,7 @@ Public aggregate charts retain the original minimum of 10 sessions and 5 in each
 
 **Save not confirmed or request times out.** Verify anonymous **Anyone** access, **Execute as Me**, and an exact `ALLOWED_ORIGINS` value. Check Apps Script's **Executions** page for errors and quotas. A browser extension or blocked embedded content can also interfere. The app does not treat an opaque `no-cors` response as proof of saving.
 
-**Changed the Apps Script code?** Use **Deploy → Manage deployments → Edit → New version → Deploy** for the existing deployment. This keeps its URL stable. If you create a different deployment, update `config.js` too.
+**Updating an existing site to the batch flow?** Replace `Code.gs` in the Apps Script editor and save. Use **Deploy → Manage deployments → Edit → New version → Deploy** on the existing web app so its `/exec` URL and permissions carry over. Keep the existing Script Properties and Sheet headers. Deploy Apps Script before publishing the updated GitHub Pages files. The new collector supports the old page during this rollout.
 
 **Changed the Sheet schema?** Keep the supplied headers intact. Use a new spreadsheet when changing schema. Do not sort or edit the response tabs while participants are actively submitting; copy them to another tab for analysis.
 
@@ -99,6 +98,8 @@ node scripts/dev.mjs
 ```
 
 Open `http://127.0.0.1:4173`. This explicitly labeled **LOCAL DEMO** uses an in-memory simulated Google Sheet. Those demo responses are not sent to Google and disappear when the server stops. Use the published GitHub URL for real data collection.
+
+When changing shared game logic in `Code.gs`, run `node scripts/sync-game.mjs` to refresh the browser copy, `game.js`. `npm test` verifies that the two match.
 
 ## Reference documentation
 

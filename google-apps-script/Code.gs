@@ -69,22 +69,33 @@ function available(s){return s.balance-reserved(s);}
 function choices(s){return STATES[s.node].choices(s).map(c=>({...c,next:s.earningScenes&&s.node==='refund'?'earn_shift':s.earningScenes&&s.node==='coffee'?'earn_sale':c.next,affordable:available(s)>=c.cost}));}
 function normalized(text){return text.toLowerCase().trim().replace(/[’']/g,'').replace(/[^a-z0-9 ]/g,'').replace(/\s+/g,' ');}
 function parse(s,input){const cs=choices(s),key=normalized(input);if(!key)return null;const i=Number(key);if(Number.isInteger(i)&&i>=1&&i<=cs.length)return cs[i-1];const matches=cs.filter(c=>[c.id,c.label,...c.aliases].some(v=>normalized(v)===key));return matches.length===1?matches[0]:null;}
-function advance(s,id,rng=Math.random){
+function advance(s,id,rng=Math.random,at=Date.now()){
  if(s.complete)throw Error('This story has ended.');
  const c=choices(s).find(c=>c.id===id);if(!c)throw Error('That is not one of the current choices.');if(!c.affordable)throw Error('There is not enough money for that choice.');
  if(s.version!==VERSION)s.copyChangedDuringPlay=true;
- const before=s.balance,ledgerStart=s.ledger.length,availableBefore=available(s),reservedBefore=reserved(s),affordableChoices=choices(s).filter(x=>x.affordable).map(x=>x.id),from=s.node,at=Date.now();const chosen=c.label.replace(/[.!?]+$/,'');let outcome=c.cost?`${chosen}. ${fmt(c.cost)} spent.`:`${chosen}. $0 spent.`;
+ const before=s.balance,ledgerStart=s.ledger.length,availableBefore=available(s),reservedBefore=reserved(s),affordableChoices=choices(s).filter(x=>x.affordable).map(x=>x.id),from=s.node;const chosen=c.label.replace(/[.!?]+$/,'');let outcome=c.cost?`${chosen}. ${fmt(c.cost)} spent.`:`${chosen}. $0 spent.`;
  if(c.cost)record(s,-c.cost,c.label,'choice');
  if(c.gain){record(s,c.gain,c.gainDescription,c.gainType);outcome=`${chosen}. ${fmt(c.gain)} received.`;}
  let chance=null;
- if(c.chance){const win=rng()<.25;const payout=win?(c.chance==='lottery'?200:500):0;chance={kind:c.chance,probability:.25,win,payout:dollars(payout)};if(payout)credit(s,payout,c.chance==='lottery'?'Lottery payout':'Speculative investment payout');if(c.chance==='lottery')s.lotteryWin=win;outcome=c.chance==='lottery'?(win?'Your ticket paid $200. Net gain: $195.':'No winning numbers. Your ticket cost $5.'):(win?'The investment paid $500. Net gain on your $50 stake: $450.':'The investment paid $0. You lost your $50 stake.');}
+ if(c.chance){const win=rng(c.chance)<.25;const payout=win?(c.chance==='lottery'?200:500):0;chance={kind:c.chance,probability:.25,win,payout:dollars(payout)};if(payout)credit(s,payout,c.chance==='lottery'?'Lottery payout':'Speculative investment payout');if(c.chance==='lottery')s.lotteryWin=win;outcome=c.chance==='lottery'?(win?'Your ticket paid $200. Net gain: $195.':'No winning numbers. Your ticket cost $5.'):(win?'The investment paid $500. Net gain on your $50 stake: $450.':'The investment paid $0. You lost your $50 stake.');}
  s.decisions.push({index:s.decisions.length+1,state:from,choice:c.id,label:c.label,spend:c.cost,gain:c.gain||0,gainType:c.gainType||null,balanceBefore:before,availableBefore,reservedBefore,affordableChoices,balanceAfterChoice:s.balance,next:c.next,responseMs:Math.max(0,at-s.enteredAt),timestamp:new Date(at).toISOString(),chance});
- s.node=c.next;s.visited.push(c.next);s.lastOutcome=outcome;STATES[s.node].enter?.(s);s.lastTransactions=s.ledger.slice(ledgerStart).filter(t=>t.type!=='choice');s.enteredAt=Date.now();return s;
+ s.node=c.next;s.visited.push(c.next);s.lastOutcome=outcome;STATES[s.node].enter?.(s);s.lastTransactions=s.ledger.slice(ledgerStart).filter(t=>t.type!=='choice');s.enteredAt=at;return s;
+}
+function advanceBatch(s, entry, rolls, startedAt){
+ const {state,choiceId,responseMs,elapsedMs}=entry;
+ if(state!==s.node)throw Error('A submitted answer is out of order.');
+ const at=startedAt+elapsedMs;
+ if(!Number.isSafeInteger(elapsedMs)||at<s.enteredAt||!Number.isSafeInteger(responseMs)||responseMs<0||responseMs>at-s.enteredAt)throw Error('An answer has invalid timing.');
+ advance(s,choiceId,chance=>rolls[chance],at);
+ const decision=s.decisions[s.decisions.length-1];
+ decision.responseMs=responseMs;
+ decision.responseTiming='browser_elapsed';
+ return s;
 }
 function totals(s){const spending=-s.ledger.filter(x=>x.cents<0).reduce((a,x)=>a+x.cents,0),credits=s.ledger.filter(x=>x.cents>0).reduce((a,x)=>a+x.cents,0);return {opening:s.openingCash??20000,credits,spending,balance:s.balance,primarySpend:s.decisions.find(x=>x.state==='opening')?.spend??null};}
 function finish(s,reflections){if(s.node!=='wrap')throw Error('Finish the story first.');s.reflections=reflections;s.complete=true;s.finishedAt=new Date().toISOString();return s;}
 function csv(s){const rows=[['session_id','version','mode','character','character_assignment','participant_gender','gender_self_description','opening_label','payment_method','sequence','state','choice','choice_text','spend_usd','balance_before_usd','balance_after_choice_usd','response_ms','chance_result','chance_payout_usd','reason','ticket_recall_usd','refund_interpretation','coffee_interpretation','tiny_interpretation','started_at','timestamp','final_balance_usd','primary_spend_usd','complete'],...s.decisions.map(d=>[s.id,s.version,s.mode,s.character,s.mode==='study'?'random':'chosen',s.reflections.gender||'',s.reflections.genderText||'',s.conditions.label,s.conditions.payment,d.index,d.state,d.choice,d.label,d.spend/100,d.balanceBefore/100,d.balanceAfterChoice/100,d.responseMs,d.chance?(d.chance.win?'win':'loss'):'',d.chance?d.chance.payout/100:'',s.reflections.reasons?.[d.state]||'',s.reflections.ticketRecall??'',s.reflections.refund||'',s.reflections.coffee||'',s.reflections.tiny||'',s.startedAt,d.timestamp,s.balance/100,(totals(s).primarySpend??0)/100,s.complete])];return rows.map(row=>row.map(v=>{let t=String(v);if(/^[=+\-@\t\r]/.test(t))t="'"+t;return '"'+t.replace(/"/g,'""')+'"';}).join(',')).join('\r\n');}
-const api={VERSION,STATES,fmt,create,choices,reserved,available,parse,advance,totals,finish,csv};root.MoneyGame=api;if(typeof module!=='undefined')module.exports=api;
+const api={VERSION,STATES,fmt,create,choices,reserved,available,parse,advance,advanceBatch,totals,finish,csv};root.MoneyGame=api;if(typeof module!=='undefined')module.exports=api;
 })(typeof globalThis!=='undefined'?globalThis:this);
 
 (function(root){
@@ -103,8 +114,27 @@ function toCsv(rows){return rows.map(row=>row.map(csvCell).join(',')).join('\r\n
 root.MoneyScore={CORE,NAMES,GROUPS,score,toCsv};
 })(globalThis);
 
-/* Google Apps Script API. Bundled with the unchanged study engine in Code.gs. */
+function storySession(game,revision) {
+  var st=MoneyGame.STATES[game.node],common=Object.keys(MoneyScore.CORE);
+  return {
+    id:game.id, version:game.version, mode:game.mode, character:game.character, node:game.node,
+    revision:revision, complete:game.complete, repeat:!!game.repeatVisit,
+    scene:{chapter:st.chapter,title:st.title,time:st.time,body:st.body(game),prompt:st.prompt},
+    choices:MoneyGame.choices(game).map(function(c){return {id:c.id,label:c.label,cost:c.cost,aliases:c.aliases,affordable:c.affordable,gain:c.gain||0,reveal:!!c.chance};}),
+    lastOutcome:game.lastOutcome, moneyUpdates:game.lastTransactions||[],
+    paymentMethod:game.node==='cash'?game.conditions.payment:null,
+    answered:game.decisions.length, coreAnswered:game.decisions.filter(function(d){return common.includes(d.state);}).length,
+    balance:game.balance, availableBalance:MoneyGame.available(game), reservedBalance:MoneyGame.reserved(game),
+    openingBalance:game.openingCash+game.openingPayment, openingPayment:game.openingPayment,
+    journal:game.decisions.map(function(d){return {title:MoneyGame.STATES[d.state].title,time:MoneyGame.STATES[d.state].time,label:d.label,spend:d.spend,gain:d.gain||0,outcome:d.chance?(d.chance.kind==='lottery'?'Ticket':'Investment')+' paid '+MoneyGame.fmt(d.chance.payout):''};}),
+    transactions:game.ledger.map(function(t){return {description:t.description,cents:t.cents,balance:t.balance};})
+  };
+}
+
+/* Google Apps Script API */
 var MA_PROTOCOL = 'money-actually-sheets-v1';
+var MA_BATCH_VERSION = 'github-sheets-batch-v1';
+var MA_SESSION_MS = 7*86400000;
 var MA_SESSION_COLUMNS = ['session_id','token_hash','created_at','updated_at','expires_at','complete','revision','gender','gender_description','school','year','story_version','hosting_version','character','character_assignment','assignment_sequence','opening_label','payment_method','repeat_visit','score','finished_at','last_request_id','game_json'];
 var MA_DECISION_COLUMNS = ['decision_id','session_id','story_version','hosting_version','character','character_assignment','assignment_sequence','participant_gender','gender_description','school','year','opening_label','payment_method','repeat_visit','complete','sequence','state','choice','choice_text','spend_usd','money_received_usd','money_source','balance_before_usd','spendable_before_usd','committed_before_usd','affordable_choice_ids','balance_after_choice_usd','response_ms','answered_at','chance_result','chance_payout_usd','score','refund_interpretation','tea_interpretation','coffee_interpretation','ticket_recall_usd','reflection','started_at','finished_at'];
 
@@ -127,7 +157,7 @@ function ensureSheet_(ss, name, columns) {
   return sheet;
 }
 function doGet() {
-  return HtmlService.createHtmlOutput('<p>Money, Actually response collector is deployed. No participant records are public here.</p>');
+  return HtmlService.createHtmlOutput('<p data-collector-version="'+MA_BATCH_VERSION+'">Money, Actually response collector is deployed. No participant records are public here.</p>');
 }
 function doPost(e) {
   var p, reply;
@@ -138,7 +168,7 @@ function doPost(e) {
     validateEnvelope_(p);
     reply = {ok:true, data:dispatch_(p)};
   } catch (err) {
-    reply = {ok:false, status:err.status || 503, error:err.status ? err.message : 'Responses could not be saved. Please try again. Your earlier saved choices are retained.'};
+    reply = {ok:false, status:err.status || 503, error:err.status ? err.message : 'The response store could not confirm this request. Please try again.'};
   }
   // Never use a wildcard target origin, and never return raw participant data on GET.
   if (!p || !originAllowed_(p.returnOrigin) || !/^[a-zA-Z0-9-]{36,100}$/.test(p.nonce || '')) {
@@ -157,7 +187,7 @@ function fail_(status,message) { var e = Error(message); e.status = status; thro
 function validateEnvelope_(p) {
   if (!p || p.protocol !== MA_PROTOCOL || !originAllowed_(p.returnOrigin)) fail_(403,'This study address is not configured for response collection.');
   if (!/^[a-zA-Z0-9-]{36,100}$/.test(p.nonce || '') || !/^[a-zA-Z0-9-]{36,100}$/.test(p.requestId || '')) fail_(400,'Invalid request.');
-  if (!['session','start','choice','finish','results'].includes(p.action)) fail_(400,'Unknown action.');
+  if (!['session','start','choice','finish','results','prepare','submit'].includes(p.action)) fail_(400,'Unknown action.');
   if (typeof p.token !== 'string' || !/^[a-f0-9]{64}$/.test(p.token)) fail_(401,'Please start a new story.');
   if (!p.body || Array.isArray(p.body) || typeof p.body !== 'object') fail_(400,'Invalid request fields.');
 }
@@ -181,19 +211,22 @@ function readRows_(sheet,columns) {
     var row = {_row:i+2}; columns.forEach(function(k,j){row[k]=values[j];}); return row;
   });
 }
+function rowValues_(columns,row) { return columns.map(function(k){return safeCell_(row[k]);}); }
 function writeRow_(sheet,columns,row) {
   if(!row._row) row._row=sheet.getLastRow()+1;
-  sheet.getRange(row._row,1,1,columns.length).setValues([columns.map(function(k){return safeCell_(row[k]);})]);
+  sheet.getRange(row._row,1,1,columns.length).setValues([rowValues_(columns,row)]);
 }
 function syncDecisions_(sheet,row,game) {
-  var existing = readRows_(sheet,MA_DECISION_COLUMNS).filter(function(d){return d.session_id===row.session_id;});
+  var existing=readRows_(sheet,MA_DECISION_COLUMNS).filter(function(d){return d.session_id===row.session_id;});
+  var pending=[], score=game.complete?MoneyScore.score(game).value:'', f=game.reflections||{};
   game.decisions.forEach(function(d){
     var key=game.id+':'+d.index, old=existing.find(function(r){return r.decision_id===key;});
-    var f=game.reflections || {};
-    var item={_row:old && old._row,decision_id:key,session_id:game.id,story_version:game.version,hosting_version:'github-sheets-v1',character:game.character,character_assignment:game.characterAssignment,assignment_sequence:game.assignmentSequence,participant_gender:row.gender,gender_description:row.gender_description,school:row.school,year:row.year,opening_label:game.conditions.label,payment_method:game.conditions.payment,repeat_visit:!!game.repeatVisit,complete:!!game.complete,sequence:d.index,state:d.state,choice:d.choice,choice_text:d.label,spend_usd:d.spend/100,money_received_usd:(d.gain||0)/100,money_source:d.gainType||'',balance_before_usd:d.balanceBefore/100,spendable_before_usd:d.availableBefore/100,committed_before_usd:d.reservedBefore/100,affordable_choice_ids:d.affordableChoices.join('|'),balance_after_choice_usd:d.balanceAfterChoice/100,response_ms:d.responseMs,answered_at:d.timestamp,chance_result:d.chance?(d.chance.win?'win':'loss'):'',chance_payout_usd:d.chance?d.chance.payout/100:'',score:game.complete?MoneyScore.score(game).value:'',refund_interpretation:f.refund||'',tea_interpretation:f.tiny||'',coffee_interpretation:f.coffee||'',ticket_recall_usd:f.ticketRecall===null?'':f.ticketRecall,reflection:f.note||'',started_at:game.startedAt,finished_at:game.finishedAt||''};
-    // Only append the new decision during play. Final submission enriches every row.
-    if(!old || game.complete) writeRow_(sheet,MA_DECISION_COLUMNS,item);
+    if(old&&(!game.complete||old.complete)) return;
+    var item={_row:old && old._row,decision_id:key,session_id:game.id,story_version:game.version,hosting_version:d.hostingVersion||row.hosting_version,character:game.character,character_assignment:game.characterAssignment,assignment_sequence:game.assignmentSequence,participant_gender:row.gender,gender_description:row.gender_description,school:row.school,year:row.year,opening_label:game.conditions.label,payment_method:game.conditions.payment,repeat_visit:!!game.repeatVisit,complete:!!game.complete,sequence:d.index,state:d.state,choice:d.choice,choice_text:d.label,spend_usd:d.spend/100,money_received_usd:(d.gain||0)/100,money_source:d.gainType||'',balance_before_usd:d.balanceBefore/100,spendable_before_usd:d.availableBefore/100,committed_before_usd:d.reservedBefore/100,affordable_choice_ids:d.affordableChoices.join('|'),balance_after_choice_usd:d.balanceAfterChoice/100,response_ms:d.responseMs,answered_at:d.timestamp,chance_result:d.chance?(d.chance.win?'win':'loss'):'',chance_payout_usd:d.chance?d.chance.payout/100:'',score:score,refund_interpretation:f.refund||'',tea_interpretation:f.tiny||'',coffee_interpretation:f.coffee||'',ticket_recall_usd:f.ticketRecall??'',reflection:f.note||'',started_at:game.startedAt,finished_at:game.finishedAt||''};
+    if(old) writeRow_(sheet,MA_DECISION_COLUMNS,item);
+    else pending.push(rowValues_(MA_DECISION_COLUMNS,item));
   });
+  if(pending.length) sheet.getRange(sheet.getLastRow()+1,1,pending.length,MA_DECISION_COLUMNS.length).setValues(pending);
 }
 function save_(ss,row,game,requestId) {
   row.game_json=JSON.stringify(game); row.updated_at=new Date().toISOString();
@@ -201,9 +234,111 @@ function save_(ss,row,game,requestId) {
   row.finished_at=game.finishedAt||''; row.last_request_id=requestId;
   // Sessions is authoritative. If the projection fails, replaying the same request repairs it.
   writeRow_(ss.getSheetByName('Sessions'),MA_SESSION_COLUMNS,row);
+  if(game.batchSubmissionHash) SpreadsheetApp.flush();
   syncDecisions_(ss.getSheetByName('Decisions'),row,game);
   SpreadsheetApp.flush();
   return {session:publicSession_(row,game)};
+}
+function participant_(b) {
+  if(!b || b.consent!==true || !['woman','man','nonbinary','self_described','prefer_not'].includes(b.gender) || !['first','second','third','fourth','fifth_plus','graduate','not_enrolled','prefer_not'].includes(b.year)) fail_(400,'Complete the participant form and acknowledge how responses are used.');
+  var description=text_(b.genderDescription??'',80),school=text_(b.school??'',120);
+  if(b.gender==='self_described'&&!description) fail_(400,'Add your gender description or choose Prefer not to say.');
+  return {gender:b.gender,gender_description:b.gender==='self_described'?description:'',school:school,year:b.year};
+}
+function assign_(rows,tokenHash,previousToken,hostingVersion) {
+  var prior=null;
+  if(previousToken) {
+    if(typeof previousToken!=='string'||!/^[a-f0-9]{64}$/.test(previousToken)) fail_(400,'Invalid previous session.');
+    var priorHash=hash_(previousToken);
+    prior=rows.find(function(r){return r.token_hash===priorHash;});
+    if(prior&&!prior.complete&&Date.parse(prior.expires_at)>Date.now()) fail_(409,'Finish your current story before starting another.');
+  }
+  var sequence=rows.reduce(function(max,r){return Math.max(max,Number(r.assignment_sequence)||0);},0)+1;
+  var game=MoneyGame.create({mode:'study',rng:random_});
+  game.id=Utilities.getUuid(); game.character=sequence%2?'Julia':'John'; game.characterAssignment='alternating';
+  game.assignmentSequence=sequence; game.repeatVisit=!!prior; game.hostingVersion=hostingVersion;
+  var row={session_id:game.id,token_hash:tokenHash,created_at:game.startedAt,expires_at:new Date(Date.now()+MA_SESSION_MS).toISOString(),revision:0,story_version:game.version,hosting_version:hostingVersion,character:game.character,character_assignment:'alternating',assignment_sequence:sequence,opening_label:game.conditions.label,payment_method:game.conditions.payment,repeat_visit:!!prior};
+  return {row:row,game:game};
+}
+function prepare_(ss,rows,row,tokenHash,b) {
+  fields_(b,['resume','previousToken']);
+  if(!row&&b.resume===true) return {session:null};
+  var game;
+  if(row) game=JSON.parse(row.game_json);
+  else {
+    var assigned=assign_(rows,tokenHash,b.previousToken,MA_BATCH_VERSION);
+    row=assigned.row;
+    game=assigned.game;
+  }
+  if(game.complete) {
+    syncDecisions_(ss.getSheetByName('Decisions'),row,game);
+    SpreadsheetApp.flush();
+    return {session:publicSession_(row,game),expiresAt:row.expires_at};
+  }
+  if(!game.batchRolls) {
+    game.batchRolls={lottery:random_(),investment:random_()};
+    game.batchStartedAt=Date.now();
+    row.game_json=JSON.stringify(game); row.updated_at=new Date().toISOString(); row.complete=false;
+    writeRow_(ss.getSheetByName('Sessions'),MA_SESSION_COLUMNS,row);
+    SpreadsheetApp.flush();
+  }
+  var draft=Object.assign({},game);
+  delete draft.batchRolls;
+  delete draft.batchStartedAt;
+  return {game:draft,rolls:game.batchRolls,startedAt:game.batchStartedAt,revision:row.revision,expiresAt:row.expires_at,legacy:!!row.gender};
+}
+function reflections_(b) {
+  var allowed={refund:['','new_money','restored_money','unsure'],tiny:['','free','spent','unsure'],coffee:['','made','saved','neither']};
+  var reflection={};
+  Object.keys(allowed).forEach(function(key){
+    var answer=b[key]===undefined?'':b[key];
+    if(!allowed[key].includes(answer)) fail_(400,'Please check the reflection responses.');
+    reflection[key]=answer;
+  });
+  var recall=b.ticketRecall===undefined?null:b.ticketRecall;
+  if(recall!==null&&(!Number.isFinite(recall)||recall<0||recall>10000)) fail_(400,'Enter a valid dollar amount.');
+  reflection.ticketRecall=recall;
+  reflection.note=text_(b.note===undefined?'':b.note,1000);
+  return reflection;
+}
+function finish_(game,reflections) {
+  if(game.node!=='wrap') fail_(400,'Finish the story before submitting.');
+  MoneyGame.finish(game,reflections);
+  if(MoneyScore.score(game).value===null) fail_(400,'Complete all shared decisions before submitting.');
+}
+function submit_(ss,row,game,p) {
+  var b=p.body;
+  fields_(b,['revision','participant','choices','reflections']);
+  var submissionHash=hash_(JSON.stringify(b));
+  if(game.complete) {
+    if(game.batchSubmissionHash!==submissionHash) fail_(409,'This story has already been submitted.');
+    return save_(ss,row,game,p.requestId);
+  }
+  if(!game.batchRolls||!Number.isInteger(b.revision)||b.revision!==row.revision) fail_(409,'This assignment does not match the saved story.');
+  if(!Array.isArray(b.choices)||b.choices.length>Object.keys(MoneyGame.STATES).length) fail_(400,'Please check the story answers.');
+  if(!b.reflections||Array.isArray(b.reflections)||typeof b.reflections!=='object') fail_(400,'Please check the reflection responses.');
+  fields_(b.reflections,['refund','tiny','coffee','ticketRecall','note']);
+  var reflection=reflections_(b.reflections);
+  var participant;
+  if(!row.gender) {
+    if(!b.participant||Array.isArray(b.participant)||typeof b.participant!=='object') fail_(400,'Complete the participant form before submitting.');
+    fields_(b.participant,['gender','genderDescription','school','year','consent']);
+    participant=participant_(b.participant);
+  } else if(b.participant!==null) fail_(400,'This story already has participant details.');
+  var start=game.batchStartedAt, maxElapsed=Math.min(MA_SESSION_MS,Date.now()-start+60000);
+  b.choices.forEach(function(entry){
+    if(!entry||Array.isArray(entry)||typeof entry!=='object') fail_(400,'Please check the story answers.');
+    fields_(entry,['state','choiceId','responseMs','elapsedMs']);
+    if(entry.elapsedMs>maxElapsed) fail_(400,'An answer has invalid timing.');
+    try { MoneyGame.advanceBatch(game,entry,game.batchRolls,start); }
+    catch (err) { fail_(400,err.message); }
+    game.decisions[game.decisions.length-1].hostingVersion=MA_BATCH_VERSION;
+  });
+  finish_(game,reflection);
+  Object.assign(row,participant);
+  game.batchSubmissionHash=submissionHash;
+  row.revision+=b.choices.length+1;
+  return save_(ss,row,game,p.requestId);
 }
 function dispatch_(p) {
   var lock=LockService.getScriptLock();
@@ -216,8 +351,8 @@ function dispatch_(p) {
     var rows=readRows_(sheet,MA_SESSION_COLUMNS), tokenHash=hash_(p.token);
     var row=rows.find(function(r){return r.token_hash===tokenHash;});
     if(row && Date.parse(row.expires_at)<=Date.now()) {
-      if(p.action==='session') return {session:null};
-      fail_(401,'This session has expired. Reload the page to start a new story.');
+      if(p.action==='session'||(p.action==='prepare'&&p.body.resume===true)) return {session:null};
+      fail_(401,'This session has expired.');
     }
     if(p.action==='session') {
       if(!row) return {session:null};
@@ -226,27 +361,18 @@ function dispatch_(p) {
       return {session:publicSession_(row,restored)};
     }
     var b=p.body;
+    if(p.action==='prepare') return prepare_(ss,rows,row,tokenHash,b);
     if(p.action==='start') {
       fields_(b,['gender','genderDescription','school','year','consent','restart','previousToken']);
       if(row) { var known=JSON.parse(row.game_json); return save_(ss,row,known,p.requestId); }
-      if(b.consent!==true || !['woman','man','nonbinary','self_described','prefer_not'].includes(b.gender) || !['first','second','third','fourth','fifth_plus','graduate','not_enrolled','prefer_not'].includes(b.year)) fail_(400,'Complete the participant form and acknowledge how responses are used.');
-      var description=text_(b.genderDescription||'',80),school=text_(b.school||'',120);
-      if(b.gender==='self_described' && !description) fail_(400,'Add your gender description or choose Prefer not to say.');
-      var prior=null;
-      if(b.previousToken) {
-        if(!/^[a-f0-9]{64}$/.test(b.previousToken)) fail_(400,'Invalid previous session.');
-        var priorHash=hash_(b.previousToken); prior=rows.find(function(r){return r.token_hash===priorHash;});
-        if(prior && !prior.complete && Date.parse(prior.expires_at)>Date.now()) fail_(409,'Finish your current story before starting another.');
-      }
-      var sequence=rows.reduce(function(max,r){return Math.max(max,Number(r.assignment_sequence)||0);},0)+1;
-      var game=MoneyGame.create({mode:'study',rng:random_}); game.id=Utilities.getUuid();
-      game.character=sequence%2?'Julia':'John'; game.characterAssignment='alternating'; game.assignmentSequence=sequence; game.repeatVisit=!!prior; game.hostingVersion='github-sheets-v1';
-      row={session_id:game.id,token_hash:tokenHash,created_at:game.startedAt,expires_at:new Date(Date.now()+7*86400000).toISOString(),revision:0,gender:b.gender,gender_description:b.gender==='self_described'?description:'',school:school,year:b.year,story_version:game.version,hosting_version:'github-sheets-v1',character:game.character,character_assignment:'alternating',assignment_sequence:sequence,opening_label:game.conditions.label,payment_method:game.conditions.payment,repeat_visit:!!prior};
-      return save_(ss,row,game,p.requestId);
+      var participant=participant_(b), assigned=assign_(rows,tokenHash,b.previousToken,'github-sheets-v1');
+      return save_(ss,Object.assign(assigned.row,participant),assigned.game,p.requestId);
     }
     if(!row) fail_(401,'Start a story to continue.');
     var game=JSON.parse(row.game_json);
     if(p.action==='results') return results_(rows,game,b);
+    if(p.action==='submit') return submit_(ss,row,game,p);
+    if(game.batchRolls&&!game.complete) fail_(409,'Reload the quiz to continue this story.');
     if(row.last_request_id===p.requestId) return save_(ss,row,game,p.requestId);
     if(p.action==='finish' && game.complete) return save_(ss,row,game,p.requestId);
     if(game.complete) fail_(409,'This story is already complete.');
@@ -261,20 +387,20 @@ function dispatch_(p) {
       row.revision++; return save_(ss,row,game,p.requestId);
     }
     fields_(b,['revision','refund','tiny','coffee','ticketRecall','note']);
-    if(game.node!=='wrap') fail_(400,'Finish the story before submitting.');
-    var allowed={refund:['','new_money','restored_money','unsure'],tiny:['','free','spent','unsure'],coffee:['','made','saved','neither']};
-    Object.keys(allowed).forEach(function(key){if(!allowed[key].includes(b[key]||'')) fail_(400,'Please check the reflection responses.');});
-    var recall=b.ticketRecall===undefined?null:b.ticketRecall;
-    if(recall!==null && (!Number.isFinite(recall)||recall<0||recall>10000)) fail_(400,'Enter a valid dollar amount.');
-    MoneyGame.finish(game,{refund:b.refund||'',tiny:b.tiny||'',coffee:b.coffee||'',ticketRecall:recall,note:text_(b.note||'',1000)});
-    if(MoneyScore.score(game).value===null) fail_(400,'Complete all shared decisions before submitting.');
+    finish_(game,reflections_(b));
     row.revision++; return save_(ss,row,game,p.requestId);
   } finally { lock.releaseLock(); }
 }
 function publicSession_(row,game) {
-  var st=MoneyGame.STATES[game.node], common=Object.keys(MoneyScore.CORE);
-  var s={id:game.id,version:game.version,mode:game.mode,character:game.character,node:game.node,revision:row.revision,complete:game.complete,repeat:!!game.repeatVisit,scene:{chapter:st.chapter,title:st.title,time:st.time,body:st.body(game),prompt:st.prompt},choices:MoneyGame.choices(game).map(function(c){return {id:c.id,label:c.label,cost:c.cost,aliases:c.aliases,affordable:c.affordable,gain:c.gain||0,reveal:!!c.chance};}),lastOutcome:game.lastOutcome,moneyUpdates:game.lastTransactions||[],paymentMethod:game.node==='cash'?game.conditions.payment:null,answered:game.decisions.length,coreAnswered:game.decisions.filter(function(d){return common.includes(d.state);}).length,balance:game.balance,availableBalance:MoneyGame.available(game),reservedBalance:MoneyGame.reserved(game),openingBalance:game.openingCash+game.openingPayment,openingPayment:game.openingPayment,journal:game.decisions.map(function(d){return {title:MoneyGame.STATES[d.state].title,time:MoneyGame.STATES[d.state].time,label:d.label,spend:d.spend,gain:d.gain||0,outcome:d.chance?(d.chance.kind==='lottery'?'Ticket':'Investment')+' paid '+MoneyGame.fmt(d.chance.payout):''};}),transactions:game.ledger.map(function(t){return {description:t.description,cents:t.cents,balance:t.balance};})};
-  if(game.complete) {s.game=game;s.score=MoneyScore.score(game);s.totals=MoneyGame.totals(game);s.participant={gender:row.gender,genderDescription:row.gender_description,school:row.school,year:row.year};}
+  var s=storySession(game,row.revision);
+  if(game.complete) {
+    s.game=Object.assign({},game);
+    delete s.game.batchRolls;
+    delete s.game.batchStartedAt;
+    delete s.game.batchSubmissionHash;
+    s.score=MoneyScore.score(game); s.totals=MoneyGame.totals(game);
+    s.participant={gender:row.gender,genderDescription:row.gender_description,school:row.school,year:row.year};
+  }
   return s;
 }
 function results_(rows,game,b) {

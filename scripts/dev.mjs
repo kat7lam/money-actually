@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import {createBackend} from '../tests/harness.mjs';
 const root=new URL('../',import.meta.url),backend=createBackend();
 const port=4173,origin='http://127.0.0.1:'+port;
-const types={'index.html':'text/html','app.js':'text/javascript','sheets-client.js':'text/javascript','diagram.js':'text/javascript','style.css':'text/css'};
+const types={'index.html':'text/html','app.js':'text/javascript','game.js':'text/javascript','sheets-client.js':'text/javascript','diagram.js':'text/javascript','style.css':'text/css'};
 http.createServer(async(req,res)=>{
   const u=new URL(req.url,origin),name=u.pathname==='/'?'index.html':u.pathname.slice(1);
   res.setHeader('Cache-Control','no-store');
