@@ -1,0 +1,10 @@
+{
+  "name": "money-actually-github-sheets",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test tests/sheets.test.mjs tests/client.test.mjs",
+    "dev": "node scripts/dev.mjs"
+  }
+}
