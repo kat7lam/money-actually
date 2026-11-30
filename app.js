@@ -123,32 +123,32 @@ function bindReflections(form){
  };
 }
 function raffleView(){
- return `<section id="raffle" class="reveal-note raffle-card" aria-labelledby="raffle-heading" hidden>
+ return `<section id="raffle" class="reveal-note raffle-card" aria-labelledby="raffle-heading">
   <h2 id="raffle-heading">Iron &amp; Kin gift card raffle</h2>
   <form id="raffle-form" method="post">
    <p id="raffle-info">Enter your phone number for a chance to win. Entering is optional. We’ll use your number only to contact you if you win. We store numbers in a separate tab from the quiz answers.</p>
-   <div class="field"><label for="raffle-phone">Phone number</label><input id="raffle-phone" type="tel" autocomplete="tel" maxlength="32" aria-describedby="raffle-info" required></div>
-   <button class="secondary" type="submit">Enter the raffle</button>
+   <fieldset disabled>
+    <div class="field"><label for="raffle-phone">Phone number</label><input id="raffle-phone" type="tel" autocomplete="tel" maxlength="32" aria-describedby="raffle-info raffle-status" required></div>
+    <button class="secondary" type="submit">Enter the raffle</button>
+   </fieldset>
   </form>
-  <p id="raffle-status" role="status"></p>
+  <p id="raffle-status" role="status">Checking raffle availability…</p>
  </section>`;
 }
 let raffleReceipt;
 async function bindRaffle(section){
  if(raffleReceipt?.id!==session.id){
-  raffleReceipt={id:session.id,status:api('/api/raffle').catch(err=>{
-   if(err.status===400)return null;
-   return {error:'The raffle is temporarily unavailable. Refresh the page to try again.'};
-  })};
+  raffleReceipt={id:session.id,status:api('/api/raffle').catch(()=>({error:'Raffle entries are temporarily unavailable.'}))};
  }
  const raffle=raffleReceipt, data=await raffle.status;
- if(!section.isConnected||(!data?.available&&!data?.error))return;
+ if(!section.isConnected)return;
  const form=section.querySelector('#raffle-form'), phone=section.querySelector('#raffle-phone');
  const status=section.querySelector('#raffle-status'), button=form.querySelector('button');
+ if(!data?.available){status.textContent=data?.error||'Raffle entries are temporarily unavailable.';return;}
  const confirm=()=>{form.reset();form.hidden=true;status.textContent='You’re entered in the raffle.';};
- section.hidden=false;
- if(data.error){form.hidden=true;status.textContent=data.error;return;}
  if(data.entered){confirm();return;}
+ form.querySelector('fieldset').disabled=false;
+ status.textContent='';
  form.onsubmit=async e=>{
   e.preventDefault();
   if(button.disabled)return;

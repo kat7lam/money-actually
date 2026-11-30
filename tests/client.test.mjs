@@ -194,10 +194,10 @@ test('raffle entry is available after submission and does not save the phone in 
 });
 
 async function renderQuiz(c) {
-  const app={innerHTML:'',setAttribute(){}}, phone={value:'',readOnly:false}, button={disabled:false};
-  const status={textContent:''}, form={hidden:false,querySelector:()=>button,reset:()=>{phone.value='';}};
+  const app={innerHTML:'',setAttribute(){}}, phone={value:'',readOnly:false}, button={disabled:false}, fields={disabled:true};
+  const status={textContent:''}, form={hidden:false,querySelector:selector=>selector==='fieldset'?fields:button,reset:()=>{phone.value='';}};
   const elements={'#raffle-phone':phone,'#raffle-form':form,'#raffle-status':status};
-  const section={hidden:true,isConnected:true,querySelector:id=>elements[id]};
+  const section={isConnected:true,querySelector:id=>elements[id]};
   Object.assign(c.context.document,{
     addEventListener(){},querySelector:()=>({}),querySelectorAll:()=>[],
     getElementById:id=>{
@@ -211,7 +211,7 @@ async function renderQuiz(c) {
   c.context.URLSearchParams=URLSearchParams;
   vm.runInContext(fs.readFileSync(new URL('../app.js',import.meta.url),'utf8'),c.context);
   await new Promise(resolve=>setImmediate(resolve));
-  return {app,section,form,phone,button,status};
+  return {app,form,phone,button,status,fields};
 }
 
 test('recap enables the optional raffle after setup and clears the number after confirmation',async()=>{
@@ -222,12 +222,14 @@ test('recap enables the optional raffle after setup and clears the number after 
   await c.api('/api/finish',reflections);
   const reload=()=>client({backend:c.backend,saved:c.saved});
   const unavailable=await renderQuiz(reload());
-  assert.equal(unavailable.form.hidden,true);
+  assert.match(unavailable.app.innerHTML,/id="raffle"[^>]*aria-labelledby="raffle-heading">/);
+  assert.equal(unavailable.fields.disabled,true);
+  assert.equal(unavailable.form.hidden,false);
   assert.match(unavailable.status.textContent,/unavailable/);
   c.backend.context.setupRaffle();
-  const browser=reload(),{app,section,form,phone,status}=await renderQuiz(browser);
+  const browser=reload(),{app,form,phone,status,fields}=await renderQuiz(browser);
   assert.match(app.innerHTML,/id="raffle-phone" type="tel"/);
-  assert.equal(section.hidden,false);
+  assert.equal(fields.disabled,false);
   phone.value='202-555-0104';
   browser.setMode('timeout');
   await form.onsubmit({preventDefault(){}});
@@ -247,11 +249,24 @@ test('a cached recap can enter the raffle without a matching Sessions row',async
   await c.api('/api/finish',reflections);
   c.backend.sheets.get('Sessions').rows.splice(1,1);
   const browser=client({backend:c.backend,saved:c.saved}),page=await renderQuiz(browser);
-  assert.equal(page.section.hidden,false);
+  assert.equal(page.fields.disabled,false);
   assert.equal(page.form.hidden,false);
   page.phone.value='202-555-0104';
   await page.form.onsubmit({preventDefault(){}});
   assert.match(page.status.textContent,/entered in the raffle/);
   assert.deepEqual(c.backend.rows('Phone numbers'),[{phone_number:'+12025550104'}]);
   assert.equal(c.backend.rows('Sessions').length,0);
+});
+
+test('the recap shows a disabled phone field when the older collector is still deployed',async()=>{
+  const c=client();
+  reachWrap(c,await begin(c));
+  await c.api('/api/finish',reflections);
+  const {send}=c.backend;
+  const backend={...c.backend,send:request=>request.action==='recapRaffleStatus'?
+    {protocol:request.protocol,nonce:request.nonce,ok:false,status:400,error:'Unknown action.'}:send(request)};
+  const page=await renderQuiz(client({backend,saved:c.saved}));
+  assert.match(page.app.innerHTML,/id="raffle-phone" type="tel"/);
+  assert.equal(page.fields.disabled,true);
+  assert.match(page.status.textContent,/unavailable/);
 });
