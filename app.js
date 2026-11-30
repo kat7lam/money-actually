@@ -126,7 +126,7 @@ function raffleView(){
  return `<section id="raffle" class="reveal-note raffle-card" aria-labelledby="raffle-heading" hidden>
   <h2 id="raffle-heading">Iron &amp; Kin gift card raffle</h2>
   <form id="raffle-form" method="post">
-   <p id="raffle-info">Enter your phone number for a chance to win. Entering is optional. We’ll use your number only to contact you if you win and store it separately from your quiz answers.</p>
+   <p id="raffle-info">Enter your phone number for a chance to win. Entering is optional. We’ll use your number only to contact you if you win. We store numbers in a separate tab from the quiz answers.</p>
    <div class="field"><label for="raffle-phone">Phone number</label><input id="raffle-phone" type="tel" autocomplete="tel" maxlength="32" aria-describedby="raffle-info" required></div>
    <button class="secondary" type="submit">Enter the raffle</button>
   </form>
@@ -138,7 +138,6 @@ async function bindRaffle(section){
  if(raffleReceipt?.id!==session.id){
   raffleReceipt={id:session.id,status:api('/api/raffle').catch(err=>{
    if(err.status===400)return null;
-   if(err.status===401||err.status===403)return {error:'We couldn’t verify this receipt in the study’s submission records. A verified submission is required to enter the raffle.'};
    return {error:'The raffle is temporarily unavailable. Refresh the page to try again.'};
   })};
  }

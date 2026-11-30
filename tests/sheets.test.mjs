@@ -156,56 +156,52 @@ test('both chance reveals are replayed from the assignment and retries repair re
   assert.equal(b.rows('Sessions').length,1);
 });
 
-test('raffle setup creates a separate spreadsheet and is safe to run again',()=>{
+test('raffle setup adds a Phone numbers tab and preserves the study and prior raffle sheets',()=>{
   const b=createBackend();
   finish(b,start(b));
   const study=JSON.stringify([b.rows('Sessions'),b.rows('Decisions')]);
-  const first=b.context.setupRaffle(), id=b.properties.get('RAFFLE_SPREADSHEET_ID');
-  assert.notEqual(id,b.properties.get('SPREADSHEET_ID'));
+  const oldRaffle=b.context.SpreadsheetApp.create();
+  const oldSheet=oldRaffle.insertSheet('Entries');
+  oldSheet.getRange(1,1,2,2).setValues([['phone_number','entry_keys'],['+12025550105','previous-entry']]);
+  b.properties.set('RAFFLE_SPREADSHEET_ID',oldRaffle.getId());
+  const first=b.context.setupRaffle();
+  assert.match(first,/test-sheet\/edit#gid=/);
   assert.equal(b.context.setupRaffle(),first);
   assert.equal(b.spreadsheets.size,2);
-  assert.deepEqual(b.rows('Entries',id),[]);
-  assert.equal(b.sheets.has('Entries'),false);
+  assert.deepEqual(b.rows('Phone numbers'),[]);
+  assert.deepEqual(b.rows('Entries',oldRaffle.getId()),[{phone_number:'+12025550105',entry_keys:'previous-entry'}]);
   assert.equal(JSON.stringify([b.rows('Sessions'),b.rows('Decisions')]),study);
-  b.properties.set('RAFFLE_SPREADSHEET_ID',b.properties.get('SPREADSHEET_ID'));
-  assert.throws(()=>b.context.setupRaffle(),/separate spreadsheet/);
-  assert.equal(b.sheets.has('Entries'),false);
 });
 
-test('only a completed, unexpired quiz can enter a configured raffle',()=>{
-  const b=createBackend(), finished=finish(b,start(b)), incomplete=start(b);
-  const send=(action,token,body)=>b.send(b.envelope(action,token,body));
-  assert.deepEqual(send('raffleStatus',finished.token).data,{available:false});
-  assert.equal(send('enterRaffle',finished.token,{phone:'2025550104'}).status,503);
+test('raffle collection stays disabled before setup and whenever sharing cannot be verified as restricted',()=>{
+  const b=createBackend();
+  const status=()=>b.send(b.envelope('recapRaffleStatus'));
+  const enter=()=>b.send(b.envelope('saveRafflePhone',undefined,{phone:'2025550104'}));
+  assert.equal(status().data.available,false);
+  assert.equal(enter().status,503);
   b.context.setupRaffle();
-  assert.equal(send('enterRaffle',b.token(),{phone:'2025550104'}).status,401);
-  while(incomplete.session.node!=='wrap')choose(b,incomplete,incomplete.session.choices.find(c=>c.affordable).id);
-  assert.equal(send('enterRaffle',incomplete.token,{phone:'2025550104'}).status,403);
-  assert.equal(send('raffleStatus',incomplete.token).status,403);
-  assert.equal(send('enterRaffle',finished.token,{phone:'=2025550104'}).status,400);
-  assert.equal(send('enterRaffle',finished.token,{phone:'2025550104',sessionId:finished.session.id}).status,400);
-  const sheet=b.sheets.get('Sessions'), expiry=sheet.rows[0].indexOf('expires_at');
-  sheet.rows[1][expiry]='2000-01-01T00:00:00Z';
-  assert.equal(send('enterRaffle',finished.token,{phone:'2025550104'}).status,401);
-  assert.deepEqual(b.rows('Entries',b.properties.get('RAFFLE_SPREADSHEET_ID')),[]);
+  for(const access of ['ANYONE_WITH_LINK','DOMAIN_WITH_LINK',null]) {
+    b.setSharing(access);
+    assert.equal(status().data.available,false);
+    assert.match(b.context.doGet().html,/data-raffle-configured="false"/);
+    assert.equal(enter().status,503);
+  }
+  assert.deepEqual(b.rows('Phone numbers'),[]);
+  b.setSharing('PRIVATE');
+  assert.equal(status().data.available,true);
+  assert.match(b.context.doGet().html,/data-raffle-configured="true"/);
 });
 
-test('raffle entries preserve past quiz records and deduplicate a normalized phone across receipts',()=>{
-  const b=createBackend(), first=finish(b,start(b)), second=finish(b,start(b));
+test('raffle saves and deduplicates only phone numbers without using quiz credentials or changing quiz rows',()=>{
+  const b=createBackend();
+  finish(b,start(b));
   const study=JSON.stringify([b.rows('Sessions'),b.rows('Decisions')]);
   b.context.setupRaffle();
-  const id=b.properties.get('RAFFLE_SPREADSHEET_ID');
-  const status=p=>b.send(b.envelope('raffleStatus',p.token)).data;
-  const enter=(p,phone)=>b.send(b.envelope('enterRaffle',p.token,{phone})).data;
-  assert.deepEqual(status(first),{available:true,entered:false});
-  assert.deepEqual(enter(first,'(202) 555-0104'),{available:true,entered:true});
-  assert.deepEqual(enter(first,'2025550105'),{available:true,entered:true});
-  assert.deepEqual(enter(second,'+1 202-555-0104'),{available:true,entered:true});
-  assert.deepEqual(status(second),{available:true,entered:true});
-  const entries=b.rows('Entries',id);
-  assert.equal(entries.length,1);
-  assert.equal(entries[0].phone_number,'+12025550104');
-  assert.equal(entries[0].entry_keys.split('|').length,2);
-  assert.ok(!entries[0].entry_keys.includes(b.rows('Sessions')[0].token_hash));
+  const enter=body=>b.send(b.envelope('saveRafflePhone',undefined,body));
+  assert.equal(enter({phone:'=2025550104'}).status,400);
+  assert.equal(enter({phone:'2025550104',sessionId:'unrequested'}).status,400);
+  assert.deepEqual(enter({phone:'(202) 555-0104'}).data,{available:true,entered:true});
+  assert.deepEqual(enter({phone:'+1 202-555-0104'}).data,{available:true,entered:true});
+  assert.deepEqual(b.rows('Phone numbers'),[{phone_number:'+12025550104'}]);
   assert.equal(JSON.stringify([b.rows('Sessions'),b.rows('Decisions')]),study);
 });

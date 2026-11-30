@@ -178,16 +178,17 @@ test('raffle entry is available after submission and does not save the phone in 
   const c=client();
   c.backend.context.setupRaffle();
   const first=await begin(c);
-  assert.throws(()=>c.api('/api/raffle',{phone:'2025550104'}),/submit the quiz/i);
+  assert.throws(()=>c.api('/api/raffle',{phone:'2025550104'}),/open your recap/i);
   reachWrap(c,first);
   const receipt=(await c.api('/api/finish',reflections)).session;
-  assert.deepEqual(await c.api('/api/raffle'),{available:true,entered:false});
+  assert.deepEqual(await c.api('/api/raffle'),{available:true});
   c.setMode('timeout');
   await assert.rejects(c.api('/api/raffle',{phone:'2025550104'}),/could not confirm/);
   c.setMode('normal');
   assert.deepEqual(await c.api('/api/raffle',{phone:'2025550104'}),{available:true,entered:true});
-  const entries=c.backend.rows('Entries',c.backend.properties.get('RAFFLE_SPREADSHEET_ID'));
+  const entries=c.backend.rows('Phone numbers');
   assert.equal(entries.length,1);
+  assert.equal('token' in c.requests.at(-1),false);
   assert.ok(![...c.saved.values()].some(value=>value.includes('2025550104')));
   assert.equal((await c.api('/api/session')).session.id,receipt.id);
 });
@@ -213,14 +214,16 @@ async function renderQuiz(c) {
   return {app,section,form,phone,button,status};
 }
 
-test('recap shows the optional raffle only when configured and clears the number after confirmation',async()=>{
+test('recap enables the optional raffle after setup and clears the number after confirmation',async()=>{
   const c=client();
   const first=await begin(c);
   assert.doesNotMatch((await renderQuiz(c)).app.innerHTML,/id="raffle-phone"/);
   reachWrap(c,first);
   await c.api('/api/finish',reflections);
   const reload=()=>client({backend:c.backend,saved:c.saved});
-  assert.equal((await renderQuiz(reload())).section.hidden,true);
+  const unavailable=await renderQuiz(reload());
+  assert.equal(unavailable.form.hidden,true);
+  assert.match(unavailable.status.textContent,/unavailable/);
   c.backend.context.setupRaffle();
   const browser=reload(),{app,section,form,phone,status}=await renderQuiz(browser);
   assert.match(app.innerHTML,/id="raffle-phone" type="tel"/);
@@ -235,17 +238,20 @@ test('recap shows the optional raffle only when configured and clears the number
   assert.match(status.textContent,/entered in the raffle/);
   assert.equal(phone.value,'');
   assert.equal(form.hidden,true);
-  assert.equal((await renderQuiz(reload())).form.hidden,true);
 });
 
-test('a cached receipt missing from Sessions explains why it cannot enter the raffle',async()=>{
+test('a cached recap can enter the raffle without a matching Sessions row',async()=>{
   const c=client();
   c.backend.context.setupRaffle();
   reachWrap(c,await begin(c));
   await c.api('/api/finish',reflections);
   c.backend.sheets.get('Sessions').rows.splice(1,1);
-  const page=await renderQuiz(client({backend:c.backend,saved:c.saved}));
+  const browser=client({backend:c.backend,saved:c.saved}),page=await renderQuiz(browser);
   assert.equal(page.section.hidden,false);
-  assert.equal(page.form.hidden,true);
-  assert.match(page.status.textContent,/couldn’t verify this receipt/);
+  assert.equal(page.form.hidden,false);
+  page.phone.value='202-555-0104';
+  await page.form.onsubmit({preventDefault(){}});
+  assert.match(page.status.textContent,/entered in the raffle/);
+  assert.deepEqual(c.backend.rows('Phone numbers'),[{phone_number:'+12025550104'}]);
+  assert.equal(c.backend.rows('Sessions').length,0);
 });
