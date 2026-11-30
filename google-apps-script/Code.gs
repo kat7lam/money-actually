@@ -158,7 +158,6 @@ function setupRaffle() {
     var ss=SpreadsheetApp.openById(studyId);
     var sheet=ensureSheet_(ss,MA_RAFFLE_SHEET,MA_RAFFLE_COLUMNS);
     SpreadsheetApp.flush();
-    if(!rafflePrivate_(studyId)) console.log('Set the study workbook’s General access to Restricted before collecting phone numbers.');
     var url=ss.getUrl()+'#gid='+sheet.getSheetId();
     console.log(url);
     return url;
@@ -177,9 +176,9 @@ function ensureSheet_(ss, name, columns) {
 function doGet() {
   var studyId=PropertiesService.getScriptProperties().getProperty('SPREADSHEET_ID');
   var raffleConfigured=false;
-  try { raffleConfigured=!!studyId&&!!raffleSheet_(SpreadsheetApp.openById(studyId))&&rafflePrivate_(studyId); }
+  try { raffleConfigured=!!studyId&&!!raffleSheet_(SpreadsheetApp.openById(studyId)); }
   catch (_) { /* Keep the collector status available during spreadsheet setup. */ }
-  return HtmlService.createHtmlOutput('<p data-collector-version="'+MA_BATCH_VERSION+'" data-raffle-storage="study-tab" data-raffle-configured="'+raffleConfigured+'">Money, Actually response collector is deployed. No participant records are public here.</p>');
+  return HtmlService.createHtmlOutput('<p data-collector-version="'+MA_BATCH_VERSION+'" data-raffle-storage="study-tab" data-raffle-mode="fictional-only" data-raffle-configured="'+raffleConfigured+'">Money, Actually response collector is deployed. No participant records are public here.</p>');
 }
 function doPost(e) {
   var p, reply;
@@ -368,28 +367,23 @@ function submit_(ss,row,game,p) {
 function rafflePhone_(value) {
   if(typeof value==='string'&&value.length<=32) {
     var phone=value.trim(), digits=phone.replace(/\D/g,'');
-    if(/^\+?[0-9 ().-]+$/.test(phone)) {
-      if(phone.startsWith('+')&&/^[1-9]\d{6,14}$/.test(digits)) return '+'+digits;
-      if(!phone.startsWith('+')&&/^\d{10}$/.test(digits)) return '+1'+digits;
-      if(!phone.startsWith('+')&&/^1\d{10}$/.test(digits)) return '+'+digits;
+    if(/^\+?[0-9 ().-]+$/.test(phone)&&(!phone.startsWith('+')||/^1\d{10}$/.test(digits))) {
+      var national=digits.replace(/^1(?=\d{10}$)/,'');
+      if(/^[2-9]\d{2}55501\d{2}$/.test(national)) return '+1'+national;
     }
   }
-  fail_(400,'Enter a 10-digit US phone number or include + and your country code.');
-}
-function rafflePrivate_(studyId) {
-  try { return DriveApp.getFileById(studyId).getSharingAccess()===DriveApp.Access.PRIVATE; }
-  catch (_) { return false; }
+  fail_(400,'Use an area code followed by 555-0100 through 555-0199, such as 202-555-0104.');
 }
 function raffleSheet_(ss) {
   var sheet=ss.getSheetByName(MA_RAFFLE_SHEET);
   if(!sheet||!sheet.getLastRow()||sheet.getRange(1,1,1,1).getValue()!==MA_RAFFLE_COLUMNS[0]) return null;
   return sheet;
 }
-function raffle_(ss,studyId,p) {
+function raffle_(ss,p) {
   var entering=p.action==='saveRafflePhone';
   fields_(p.body,entering?['phone']:[]);
   var sheet=raffleSheet_(ss);
-  if(!sheet||!rafflePrivate_(studyId)) {
+  if(!sheet) {
     var message='Raffle entry is unavailable right now.';
     if(entering) fail_(503,message);
     return {available:false,error:message};
@@ -409,7 +403,7 @@ function dispatch_(p) {
     var props=PropertiesService.getScriptProperties(), id=props.getProperty('SPREADSHEET_ID');
     if(!id) fail_(503,'Response collection has not been set up yet.');
     var ss=SpreadsheetApp.openById(id);
-    if(isRaffleAction_(p.action)) return raffle_(ss,id,p);
+    if(isRaffleAction_(p.action)) return raffle_(ss,p);
     var sheet=ss.getSheetByName('Sessions');
     if(!sheet || !ss.getSheetByName('Decisions')) fail_(503,'Response collection has not been set up yet.');
     var rows=readRows_(sheet,MA_SESSION_COLUMNS), tokenHash=hash_(p.token);

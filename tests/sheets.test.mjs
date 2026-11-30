@@ -173,23 +173,18 @@ test('raffle setup adds a Phone numbers tab and preserves the study and prior ra
   assert.equal(JSON.stringify([b.rows('Sessions'),b.rows('Decisions')]),study);
 });
 
-test('raffle collection stays disabled before setup and whenever sharing cannot be verified as restricted',()=>{
+test('raffle status becomes available when the Phone numbers tab is set up',()=>{
   const b=createBackend();
   const status=()=>b.send(b.envelope('recapRaffleStatus'));
   const enter=()=>b.send(b.envelope('saveRafflePhone',undefined,{phone:'2025550104'}));
   assert.equal(status().data.available,false);
   assert.equal(enter().status,503);
+  assert.match(b.context.doGet().html,/data-raffle-configured="false"/);
   b.context.setupRaffle();
-  for(const access of ['ANYONE_WITH_LINK','DOMAIN_WITH_LINK',null]) {
-    b.setSharing(access);
-    assert.equal(status().data.available,false);
-    assert.match(b.context.doGet().html,/data-raffle-configured="false"/);
-    assert.equal(enter().status,503);
-  }
   assert.deepEqual(b.rows('Phone numbers'),[]);
-  b.setSharing('PRIVATE');
   assert.equal(status().data.available,true);
   assert.match(b.context.doGet().html,/data-raffle-configured="true"/);
+  assert.match(b.context.doGet().html,/data-raffle-mode="fictional-only"/);
 });
 
 test('raffle saves and deduplicates only phone numbers without using quiz credentials or changing quiz rows',()=>{
@@ -198,8 +193,11 @@ test('raffle saves and deduplicates only phone numbers without using quiz creden
   const study=JSON.stringify([b.rows('Sessions'),b.rows('Decisions')]);
   b.context.setupRaffle();
   const enter=body=>b.send(b.envelope('saveRafflePhone',undefined,body));
-  assert.equal(enter({phone:'=2025550104'}).status,400);
+  for(const phone of ['=2025550104','202-555-0099','202-555-0200','202-555-1212','202-867-5309','+44 20 5550 1040']) {
+    assert.equal(enter({phone}).status,400);
+  }
   assert.equal(enter({phone:'2025550104',sessionId:'unrequested'}).status,400);
+  assert.deepEqual(b.rows('Phone numbers'),[]);
   assert.deepEqual(enter({phone:'(202) 555-0104'}).data,{available:true,entered:true});
   assert.deepEqual(enter({phone:'+1 202-555-0104'}).data,{available:true,entered:true});
   assert.deepEqual(b.rows('Phone numbers'),[{phone_number:'+12025550104'}]);
