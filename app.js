@@ -136,14 +136,19 @@ function raffleView(){
 let raffleReceipt;
 async function bindRaffle(section){
  if(raffleReceipt?.id!==session.id){
-  raffleReceipt={id:session.id,status:api('/api/raffle').catch(()=>null)};
+  raffleReceipt={id:session.id,status:api('/api/raffle').catch(err=>{
+   if(err.status===400)return null;
+   if(err.status===401||err.status===403)return {error:'We couldn’t verify this receipt in the study’s submission records. A verified submission is required to enter the raffle.'};
+   return {error:'The raffle is temporarily unavailable. Refresh the page to try again.'};
+  })};
  }
  const raffle=raffleReceipt, data=await raffle.status;
- if(!section.isConnected||!data?.available)return;
+ if(!section.isConnected||(!data?.available&&!data?.error))return;
  const form=section.querySelector('#raffle-form'), phone=section.querySelector('#raffle-phone');
  const status=section.querySelector('#raffle-status'), button=form.querySelector('button');
  const confirm=()=>{form.reset();form.hidden=true;status.textContent='You’re entered in the raffle.';};
  section.hidden=false;
+ if(data.error){form.hidden=true;status.textContent=data.error;return;}
  if(data.entered){confirm();return;}
  form.onsubmit=async e=>{
   e.preventDefault();

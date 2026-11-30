@@ -237,3 +237,15 @@ test('recap shows the optional raffle only when configured and clears the number
   assert.equal(form.hidden,true);
   assert.equal((await renderQuiz(reload())).form.hidden,true);
 });
+
+test('a cached receipt missing from Sessions explains why it cannot enter the raffle',async()=>{
+  const c=client();
+  c.backend.context.setupRaffle();
+  reachWrap(c,await begin(c));
+  await c.api('/api/finish',reflections);
+  c.backend.sheets.get('Sessions').rows.splice(1,1);
+  const page=await renderQuiz(client({backend:c.backend,saved:c.saved}));
+  assert.equal(page.section.hidden,false);
+  assert.equal(page.form.hidden,true);
+  assert.match(page.status.textContent,/couldn’t verify this receipt/);
+});
