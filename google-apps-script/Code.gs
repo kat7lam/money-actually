@@ -135,6 +135,7 @@ function storySession(game,revision) {
 var MA_PROTOCOL = 'money-actually-sheets-v1';
 var MA_BATCH_VERSION = 'github-sheets-batch-v1';
 var MA_SESSION_MS = 7*86400000;
+var MA_RAFFLE_COLUMNS = ['phone_number','entry_keys'];
 var MA_SESSION_COLUMNS = ['session_id','token_hash','created_at','updated_at','expires_at','complete','revision','gender','gender_description','school','year','story_version','hosting_version','character','character_assignment','assignment_sequence','opening_label','payment_method','repeat_visit','score','finished_at','last_request_id','game_json'];
 var MA_DECISION_COLUMNS = ['decision_id','session_id','story_version','hosting_version','character','character_assignment','assignment_sequence','participant_gender','gender_description','school','year','opening_label','payment_method','repeat_visit','complete','sequence','state','choice','choice_text','spend_usd','money_received_usd','money_source','balance_before_usd','spendable_before_usd','committed_before_usd','affordable_choice_ids','balance_after_choice_usd','response_ms','answered_at','chance_result','chance_payout_usd','score','refund_interpretation','tea_interpretation','coffee_interpretation','ticket_recall_usd','reflection','started_at','finished_at'];
 
@@ -145,6 +146,22 @@ function setup() {
   ensureSheet_(ss, 'Sessions', MA_SESSION_COLUMNS);
   ensureSheet_(ss, 'Decisions', MA_DECISION_COLUMNS);
   return 'Ready. Set ALLOWED_ORIGINS in Script Properties, then deploy as a web app.';
+}
+function setupRaffle() {
+  var lock=LockService.getScriptLock();
+  if(!lock.tryLock(20000)) throw Error('The response store is busy. Run setupRaffle again.');
+  try {
+    var props=PropertiesService.getScriptProperties();
+    var studyId=props.getProperty('SPREADSHEET_ID'), raffleId=props.getProperty('RAFFLE_SPREADSHEET_ID');
+    if(!studyId) throw Error('Set up the study response collector first.');
+    if(raffleId===studyId) throw Error('Use a separate spreadsheet for raffle entries.');
+    var raffle=raffleId?SpreadsheetApp.openById(raffleId):SpreadsheetApp.create('Money, Actually — Iron & Kin raffle');
+    props.setProperty('RAFFLE_SPREADSHEET_ID',raffle.getId());
+    ensureSheet_(raffle,'Entries',MA_RAFFLE_COLUMNS);
+    SpreadsheetApp.flush();
+    console.log(raffle.getUrl());
+    return raffle.getUrl();
+  } finally { lock.releaseLock(); }
 }
 function ensureSheet_(ss, name, columns) {
   var sheet = ss.getSheetByName(name) || ss.insertSheet(name);
@@ -157,7 +174,9 @@ function ensureSheet_(ss, name, columns) {
   return sheet;
 }
 function doGet() {
-  return HtmlService.createHtmlOutput('<p data-collector-version="'+MA_BATCH_VERSION+'">Money, Actually response collector is deployed. No participant records are public here.</p>');
+  var props=PropertiesService.getScriptProperties(), raffleId=props.getProperty('RAFFLE_SPREADSHEET_ID');
+  var raffleConfigured=!!raffleId&&raffleId!==props.getProperty('SPREADSHEET_ID');
+  return HtmlService.createHtmlOutput('<p data-collector-version="'+MA_BATCH_VERSION+'" data-raffle-configured="'+raffleConfigured+'">Money, Actually response collector is deployed. No participant records are public here.</p>');
 }
 function doPost(e) {
   var p, reply;
@@ -187,7 +206,7 @@ function fail_(status,message) { var e = Error(message); e.status = status; thro
 function validateEnvelope_(p) {
   if (!p || p.protocol !== MA_PROTOCOL || !originAllowed_(p.returnOrigin)) fail_(403,'This study address is not configured for response collection.');
   if (!/^[a-zA-Z0-9-]{36,100}$/.test(p.nonce || '') || !/^[a-zA-Z0-9-]{36,100}$/.test(p.requestId || '')) fail_(400,'Invalid request.');
-  if (!['session','start','choice','finish','results','prepare','submit'].includes(p.action)) fail_(400,'Unknown action.');
+  if (!['session','start','choice','finish','results','prepare','submit','raffleStatus','enterRaffle'].includes(p.action)) fail_(400,'Unknown action.');
   if (typeof p.token !== 'string' || !/^[a-f0-9]{64}$/.test(p.token)) fail_(401,'Please start a new story.');
   if (!p.body || Array.isArray(p.body) || typeof p.body !== 'object') fail_(400,'Invalid request fields.');
 }
@@ -340,6 +359,40 @@ function submit_(ss,row,game,p) {
   row.revision+=b.choices.length+1;
   return save_(ss,row,game,p.requestId);
 }
+function rafflePhone_(value) {
+  if(typeof value==='string'&&value.length<=32) {
+    var phone=value.trim(), digits=phone.replace(/\D/g,'');
+    if(/^\+?[0-9 ().-]+$/.test(phone)) {
+      if(phone.startsWith('+')&&/^[1-9]\d{6,14}$/.test(digits)) return '+'+digits;
+      if(!phone.startsWith('+')&&/^\d{10}$/.test(digits)) return '+1'+digits;
+      if(!phone.startsWith('+')&&/^1\d{10}$/.test(digits)) return '+'+digits;
+    }
+  }
+  fail_(400,'Enter a 10-digit US phone number or include + and your country code.');
+}
+function raffle_(props,studyId,row,game,p) {
+  if(!row.complete||!game.complete) fail_(403,'Submit the quiz before entering the raffle.');
+  var entering=p.action==='enterRaffle';
+  fields_(p.body,entering?['phone']:[]);
+  var raffleId=props.getProperty('RAFFLE_SPREADSHEET_ID');
+  var sheet=raffleId&&raffleId!==studyId?SpreadsheetApp.openById(raffleId).getSheetByName('Entries'):null;
+  if(!sheet||!sheet.getLastRow()||sheet.getRange(1,1,1,MA_RAFFLE_COLUMNS.length).getValues()[0].join('|')!==MA_RAFFLE_COLUMNS.join('|')) {
+    if(entering) fail_(503,'Raffle entry is unavailable right now.');
+    return {available:false};
+  }
+  // Derive a separate key so the two spreadsheets have no shared identifier.
+  var key=hash_('money-actually-raffle-v1:'+p.token), entries=readRows_(sheet,MA_RAFFLE_COLUMNS);
+  var entered=entries.some(function(entry){return String(entry.entry_keys).split('|').includes(key);});
+  if(!entering||entered) return {available:true,entered:entered};
+  var phone=rafflePhone_(p.body.phone);
+  var entry=entries.find(function(item){return item.phone_number===phone;});
+  // Keep one draw row per number, even if it was entered from multiple receipts.
+  if(entry) entry.entry_keys+='|'+key;
+  else entry={phone_number:phone,entry_keys:key};
+  writeRow_(sheet,MA_RAFFLE_COLUMNS,entry);
+  SpreadsheetApp.flush();
+  return {available:true,entered:true};
+}
 function dispatch_(p) {
   var lock=LockService.getScriptLock();
   if(!lock.tryLock(20000)) fail_(503,'The response store is busy. Please try again.');
@@ -370,6 +423,7 @@ function dispatch_(p) {
     }
     if(!row) fail_(401,'Start a story to continue.');
     var game=JSON.parse(row.game_json);
+    if(p.action==='raffleStatus'||p.action==='enterRaffle') return raffle_(props,id,row,game,p);
     if(p.action==='results') return results_(rows,game,b);
     if(p.action==='submit') return submit_(ss,row,game,p);
     if(game.batchRolls&&!game.complete) fail_(409,'Reload the quiz to continue this story.');

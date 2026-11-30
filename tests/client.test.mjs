@@ -42,7 +42,7 @@ function client({configured=true, storageWorks=true, backend=createBackend(), sa
   for(const file of ['game.js','sheets-client.js']) {
     vm.runInContext(fs.readFileSync(new URL('../'+file,import.meta.url),'utf8'),context);
   }
-  return {backend,storage:context.MoneyStorage,api:context.MoneyStorage.api,requests,events,saved,
+  return {backend,context,storage:context.MoneyStorage,api:context.MoneyStorage.api,requests,events,saved,
     setMode:value=>{mode=value;},setStorage:value=>{storageWorks=value;},release:()=>release()};
 }
 const form={gender:'prefer_not',genderDescription:'',school:'TEST',year:'prefer_not',consent:true};
@@ -172,4 +172,68 @@ test('a legacy in-progress story keeps its existing answers and switches to loca
   assert.equal(b.rows('Decisions').length,completed.answered);
   assert.equal(b.rows('Decisions')[0].hosting_version,'github-sheets-v1');
   assert.equal(b.rows('Decisions')[1].hosting_version,'github-sheets-batch-v1');
+});
+
+test('raffle entry is available after submission and does not save the phone in the browser',async()=>{
+  const c=client();
+  c.backend.context.setupRaffle();
+  const first=await begin(c);
+  assert.throws(()=>c.api('/api/raffle',{phone:'2025550104'}),/submit the quiz/i);
+  reachWrap(c,first);
+  const receipt=(await c.api('/api/finish',reflections)).session;
+  assert.deepEqual(await c.api('/api/raffle'),{available:true,entered:false});
+  c.setMode('timeout');
+  await assert.rejects(c.api('/api/raffle',{phone:'2025550104'}),/could not confirm/);
+  c.setMode('normal');
+  assert.deepEqual(await c.api('/api/raffle',{phone:'2025550104'}),{available:true,entered:true});
+  const entries=c.backend.rows('Entries',c.backend.properties.get('RAFFLE_SPREADSHEET_ID'));
+  assert.equal(entries.length,1);
+  assert.ok(![...c.saved.values()].some(value=>value.includes('2025550104')));
+  assert.equal((await c.api('/api/session')).session.id,receipt.id);
+});
+
+async function renderQuiz(c) {
+  const app={innerHTML:'',setAttribute(){}}, phone={value:'',readOnly:false}, button={disabled:false};
+  const status={textContent:''}, form={hidden:false,querySelector:()=>button,reset:()=>{phone.value='';}};
+  const elements={'#raffle-phone':phone,'#raffle-form':form,'#raffle-status':status};
+  const section={hidden:true,isConnected:true,querySelector:id=>elements[id]};
+  Object.assign(c.context.document,{
+    addEventListener(){},querySelector:()=>({}),querySelectorAll:()=>[],
+    getElementById:id=>{
+      if(id==='app')return app;
+      if(id==='back-story')return {};
+      if(id==='raffle'&&app.innerHTML.includes('id="raffle"'))return section;
+      return null;
+    }
+  });
+  c.context.document.body.classList={toggle(){}};
+  c.context.URLSearchParams=URLSearchParams;
+  vm.runInContext(fs.readFileSync(new URL('../app.js',import.meta.url),'utf8'),c.context);
+  await new Promise(resolve=>setImmediate(resolve));
+  return {app,section,form,phone,button,status};
+}
+
+test('recap shows the optional raffle only when configured and clears the number after confirmation',async()=>{
+  const c=client();
+  const first=await begin(c);
+  assert.doesNotMatch((await renderQuiz(c)).app.innerHTML,/id="raffle-phone"/);
+  reachWrap(c,first);
+  await c.api('/api/finish',reflections);
+  const reload=()=>client({backend:c.backend,saved:c.saved});
+  assert.equal((await renderQuiz(reload())).section.hidden,true);
+  c.backend.context.setupRaffle();
+  const browser=reload(),{app,section,form,phone,status}=await renderQuiz(browser);
+  assert.match(app.innerHTML,/id="raffle-phone" type="tel"/);
+  assert.equal(section.hidden,false);
+  phone.value='202-555-0104';
+  browser.setMode('timeout');
+  await form.onsubmit({preventDefault(){}});
+  assert.match(status.textContent,/could not confirm/);
+  assert.equal(phone.value,'202-555-0104');
+  browser.setMode('normal');
+  await form.onsubmit({preventDefault(){}});
+  assert.match(status.textContent,/entered in the raffle/);
+  assert.equal(phone.value,'');
+  assert.equal(form.hidden,true);
+  assert.equal((await renderQuiz(reload())).form.hidden,true);
 });

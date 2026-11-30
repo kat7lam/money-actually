@@ -214,6 +214,10 @@
     if (url.pathname === '/api/choice') return choose(body);
     if (url.pathname === '/api/finish') return submit(body);
     if (url.pathname === '/api/results') return request('results', memory.token, Object.fromEntries(url.searchParams));
+    if (url.pathname === '/api/raffle') {
+      if (!memory.receipt?.complete) throw error(403, 'Submit the quiz before entering the raffle.');
+      return request(body === undefined ? 'raffleStatus' : 'enterRaffle', memory.token, body ?? {});
+    }
     throw error(404, 'This action is not available.');
   }
   window.MoneyStorage = {

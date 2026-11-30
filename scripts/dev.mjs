@@ -3,6 +3,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import {createBackend} from '../tests/harness.mjs';
 const root=new URL('../',import.meta.url),backend=createBackend();
+backend.context.setupRaffle();
 const port=4173,origin='http://127.0.0.1:'+port;
 const types={'index.html':'text/html','app.js':'text/javascript','game.js':'text/javascript','sheets-client.js':'text/javascript','diagram.js':'text/javascript','style.css':'text/css'};
 http.createServer(async(req,res)=>{

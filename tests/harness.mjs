@@ -16,10 +16,19 @@ export function createBackend() {
       }
     };}
   }
-  const sheets=new Map(),properties=new Map([['ALLOWED_ORIGINS','https://test.example,http://127.0.0.1:4173']]);
-  const ss={getId:()=> 'test-sheet',getSheetByName:n=>sheets.get(n),insertSheet:n=>{const s=new Sheet(n);sheets.set(n,s);return s;}};
+  const spreadsheets=new Map(),properties=new Map([['ALLOWED_ORIGINS','https://test.example,http://127.0.0.1:4173']]);
+  function createSpreadsheet(id) {
+    const sheets=new Map();
+    const ss={
+      sheets,getId:()=>id,getUrl:()=>`https://docs.google.com/spreadsheets/d/${id}/edit`,
+      getSheetByName:n=>sheets.get(n),insertSheet:n=>{const s=new Sheet(n);sheets.set(n,s);return s;}
+    };
+    spreadsheets.set(id,ss);
+    return ss;
+  }
+  const ss=createSpreadsheet('test-sheet'),sheets=ss.sheets;
   const props={getProperty:k=>properties.get(k)||null,setProperty:(k,v)=>properties.set(k,v)};
-  const context=vm.createContext({console,Intl,Date,Math,JSON,Map,Set,Number,String,Array,Object,Error,parseInt,Utilities:{getUuid:()=>crypto.randomUUID(),DigestAlgorithm:{SHA_256:'sha256'},Charset:{UTF_8:'utf8'},computeDigest:(_algorithm,s)=>Array.from(crypto.createHash('sha256').update(s).digest())},PropertiesService:{getScriptProperties:()=>props},SpreadsheetApp:{getActiveSpreadsheet:()=>ss,openById:()=>ss,flush:()=>{}},LockService:{getScriptLock:()=>({tryLock:()=>true,releaseLock:()=>{}})},HtmlService:{XFrameOptionsMode:{ALLOWALL:'allowall'},createHtmlOutput:html=>({html,setXFrameOptionsMode(){return this;}})}});
+  const context=vm.createContext({console:{log:()=>{}},Intl,Date,Math,JSON,Map,Set,Number,String,Array,Object,Error,parseInt,Utilities:{getUuid:()=>crypto.randomUUID(),DigestAlgorithm:{SHA_256:'sha256'},Charset:{UTF_8:'utf8'},computeDigest:(_algorithm,s)=>Array.from(crypto.createHash('sha256').update(s).digest())},PropertiesService:{getScriptProperties:()=>props},SpreadsheetApp:{getActiveSpreadsheet:()=>ss,openById:id=>{if(!spreadsheets.has(id))throw Error('Unknown spreadsheet ID');return spreadsheets.get(id);},create:()=>createSpreadsheet(crypto.randomUUID()),flush:()=>{}},LockService:{getScriptLock:()=>({tryLock:()=>true,releaseLock:()=>{}})},HtmlService:{XFrameOptionsMode:{ALLOWALL:'allowall'},createHtmlOutput:html=>({html,setXFrameOptionsMode(){return this;}})}});
   vm.runInContext(fs.readFileSync(new URL('../google-apps-script/Code.gs',import.meta.url),'utf8'),context);
   context.setup();
   const envelope=(action,token,body={},options={})=>({protocol:'money-actually-sheets-v1',requestId:crypto.randomUUID(),nonce:crypto.randomUUID()+'-'+crypto.randomUUID(),returnOrigin:'https://test.example',action,token,body,...options});
@@ -29,6 +38,9 @@ export function createBackend() {
     if(!match)return {ok:false,status:403,error:'No acknowledgement permitted',html:result.html};
     return JSON.parse(match[1]);
   }
-  function rows(name){const data=sheets.get(name).rows;return data.slice(1).map(r=>Object.fromEntries(data[0].map((h,i)=>[h,r[i]])));}
-  return {context,sheets,properties,envelope,send,rows,token:()=>crypto.randomBytes(32).toString('hex'),failNextDecisionWrite:()=>{failDecisionWrite=true;}};
+  function rows(name,spreadsheetId=ss.getId()){
+    const data=spreadsheets.get(spreadsheetId).sheets.get(name).rows;
+    return data.slice(1).map(r=>Object.fromEntries(data[0].map((h,i)=>[h,r[i]])));
+  }
+  return {context,sheets,spreadsheets,properties,envelope,send,rows,token:()=>crypto.randomBytes(32).toString('hex'),failNextDecisionWrite:()=>{failDecisionWrite=true;}};
 }

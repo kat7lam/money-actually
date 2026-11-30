@@ -101,6 +101,14 @@ Open `http://127.0.0.1:4173`. This explicitly labeled **LOCAL DEMO** uses an in-
 
 When changing shared game logic in `Code.gs`, run `node scripts/sync-game.mjs` to refresh the browser copy, `game.js`. `npm test` verifies that the two match.
 
+## Enable the Iron & Kin raffle
+
+1. In the existing Apps Script editor, replace `Code.gs` with the updated file and save.
+2. Run `setupRaffle` once. Open the spreadsheet URL in the execution log and confirm **Share → General access → Restricted**. The **Entries** tab contains one row per phone number. Keep that spreadsheet separate from the study response spreadsheet.
+3. Use **Deploy → Manage deployments → Edit → New version → Deploy** on the existing web app. Participants who can open a submitted quiz receipt will then see the raffle on their recap.
+
+`setupRaffle` reuses the raffle spreadsheet on subsequent runs. The study spreadsheet is only read to confirm quiz submission. Its Sessions and Decisions tabs are left intact. The `phone_number` column is the draw list. The `entry_keys` column prevents repeat entries and contains a separate hash from the study session token hash.
+
 ## Reference documentation
 
 - [GitHub Pages](https://docs.github.com/en/pages/getting-started-with-github-pages/what-is-github-pages)

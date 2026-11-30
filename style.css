@@ -35,3 +35,4 @@ main{min-height:calc(100vh - 185px)}footer{max-width:1180px;margin:0 auto;paddin
 
 .save-status{position:sticky;top:0;z-index:40;background:#ecf2e8;color:#244c38;padding:.6rem 1rem;text-align:center;font-size:.9rem;min-height:2.5rem}.save-status:empty{display:none}.save-status[data-kind="saving"]{background:#fff4d5;color:#60480b}.save-status[data-kind="error"],.save-status[data-kind="warning"],.collection-not-ready{background:#fff0eb;color:#852e18}.collection-not-ready{padding:1rem;border-radius:12px;margin-bottom:1rem;line-height:1.5}
 .pass-lines{width:55%;height:24px;border-block:2px solid #aabfb2;position:relative}.pass-lines::after{content:'';position:absolute;left:0;top:50%;width:75%;border-top:2px solid #aabfb2}.restart-expired{margin:0 25px 20px}
+.raffle-card form{display:grid;gap:16px;justify-items:start}.raffle-card .field{width:min(100%,360px)}.raffle-card #raffle-status:empty{display:none}
