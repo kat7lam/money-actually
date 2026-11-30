@@ -263,7 +263,7 @@ test('the recap shows a disabled phone field when the older collector is still d
   reachWrap(c,await begin(c));
   await c.api('/api/finish',reflections);
   const {send}=c.backend;
-  const backend={...c.backend,send:request=>request.action==='recapRaffleStatus'?
+  const backend={...c.backend,send:request=>request.action==='privateRaffleStatus'?
     {protocol:request.protocol,nonce:request.nonce,ok:false,status:400,error:'Unknown action.'}:send(request)};
   const page=await renderQuiz(client({backend,saved:c.saved}));
   assert.match(page.app.innerHTML,/id="raffle-phone" type="tel"/);

@@ -216,7 +216,7 @@
     if (url.pathname === '/api/results') return request('results', memory.token, Object.fromEntries(url.searchParams));
     if (url.pathname === '/api/raffle') {
       if (!memory.receipt?.complete) throw error(403, 'Open your recap to enter the raffle.');
-      return request(body === undefined ? 'recapRaffleStatus' : 'saveRafflePhone', undefined, body ?? {});
+      return request(body === undefined ? 'privateRaffleStatus' : 'savePrivateRafflePhone', undefined, body ?? {});
     }
     throw error(404, 'This action is not available.');
   }

@@ -126,9 +126,9 @@ function raffleView(){
  return `<section id="raffle" class="reveal-note raffle-card" aria-labelledby="raffle-heading">
   <h2 id="raffle-heading">Iron &amp; Kin gift card raffle</h2>
   <form id="raffle-form" method="post">
-   <p id="raffle-info">Use an area code followed by 555-0100 through 555-0199. The fictional number you enter will appear in the public spreadsheet. Entering is optional.</p>
+   <p id="raffle-info">Enter your phone number for a chance to win. We’ll use your number only to contact you if you win. Include the country code for international numbers. Entering is optional.</p>
    <fieldset disabled>
-    <div class="field"><label for="raffle-phone">Fictional phone number</label><input id="raffle-phone" type="tel" placeholder="202-555-0104" autocomplete="off" maxlength="32" aria-describedby="raffle-info raffle-status" required></div>
+    <div class="field"><label for="raffle-phone">Phone number</label><input id="raffle-phone" type="tel" autocomplete="tel" maxlength="64" aria-describedby="raffle-info raffle-status" required></div>
     <button class="secondary" type="submit">Enter the raffle</button>
    </fieldset>
   </form>

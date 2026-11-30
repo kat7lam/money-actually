@@ -116,7 +116,7 @@ test('batch validation rejects a changed route, bad timings, unaffordable choice
     {...body,choices:body.choices.slice(0,-1)},
     {...body,choices:changedChoice(0,{state:'refund'})},
     {...body,choices:changedChoice(0,{elapsedMs:900000000})},
-    {...body,choices:changedChoice(0,{responseMs:101})},
+    {...body,choices:changedChoice(1,{responseMs:101})},
     {...body,choices:changedChoice(3,{choiceId:'sushi'})},
     {...body,choices:changedChoice(0,{balance:900000})},
     {...body,reflections:{refund:'invented'}},
@@ -173,18 +173,25 @@ test('raffle setup adds a Phone numbers tab and preserves the study and prior ra
   assert.equal(JSON.stringify([b.rows('Sessions'),b.rows('Decisions')]),study);
 });
 
-test('raffle status becomes available when the Phone numbers tab is set up',()=>{
+test('raffle status becomes available once the Phone numbers tab is set up in a private workbook',()=>{
   const b=createBackend();
-  const status=()=>b.send(b.envelope('recapRaffleStatus'));
-  const enter=()=>b.send(b.envelope('saveRafflePhone',undefined,{phone:'2025550104'}));
+  const status=()=>b.send(b.envelope('privateRaffleStatus'));
+  const enter=()=>b.send(b.envelope('savePrivateRafflePhone',undefined,{phone:'2025550104'}));
   assert.equal(status().data.available,false);
   assert.equal(enter().status,503);
   assert.match(b.context.doGet().html,/data-raffle-configured="false"/);
   b.context.setupRaffle();
+  for(const access of ['ANYONE_WITH_LINK','DOMAIN_WITH_LINK',null]) {
+    b.setSharing(access);
+    assert.equal(status().data.available,false);
+    assert.match(b.context.doGet().html,/data-raffle-configured="false"/);
+    assert.equal(enter().status,503);
+  }
   assert.deepEqual(b.rows('Phone numbers'),[]);
+  b.setSharing('PRIVATE');
   assert.equal(status().data.available,true);
   assert.match(b.context.doGet().html,/data-raffle-configured="true"/);
-  assert.match(b.context.doGet().html,/data-raffle-mode="fictional-only"/);
+  assert.match(b.context.doGet().html,/data-raffle-mode="private-numbers"/);
 });
 
 test('raffle saves and deduplicates only phone numbers without using quiz credentials or changing quiz rows',()=>{
@@ -192,14 +199,21 @@ test('raffle saves and deduplicates only phone numbers without using quiz creden
   finish(b,start(b));
   const study=JSON.stringify([b.rows('Sessions'),b.rows('Decisions')]);
   b.context.setupRaffle();
-  const enter=body=>b.send(b.envelope('saveRafflePhone',undefined,body));
-  for(const phone of ['=2025550104','202-555-0099','202-555-0200','202-555-1212','202-867-5309','+44 20 5550 1040']) {
+  const enter=body=>b.send(b.envelope('savePrivateRafflePhone',undefined,body));
+  for(const phone of ['=2025550104','202-ABC-0104','+0012345678','+1234567890123456','(...)']) {
     assert.equal(enter({phone}).status,400);
   }
   assert.equal(enter({phone:'2025550104',sessionId:'unrequested'}).status,400);
   assert.deepEqual(b.rows('Phone numbers'),[]);
   assert.deepEqual(enter({phone:'(202) 555-0104'}).data,{available:true,entered:true});
   assert.deepEqual(enter({phone:'+1 202-555-0104'}).data,{available:true,entered:true});
-  assert.deepEqual(b.rows('Phone numbers'),[{phone_number:'+12025550104'}]);
+  assert.equal(enter({phone:'202-555-1212'}).ok,true);
+  assert.equal(enter({phone:'+44 (20) 7946 0958 ext. 004'}).ok,true);
+  assert.equal(enter({phone:'020 7946 0958'}).ok,true);
+  assert.deepEqual(b.rows('Phone numbers'),[
+    {phone_number:'+12025550104'}, {phone_number:'+12025551212'},
+    {phone_number:'+442079460958 x004'}, {phone_number:'02079460958'}
+  ]);
+  assert.equal(b.sheets.get('Phone numbers').numberFormats.get('5,1'),'@');
   assert.equal(JSON.stringify([b.rows('Sessions'),b.rows('Decisions')]),study);
 });

@@ -103,10 +103,11 @@ When changing shared game logic in `Code.gs`, run `node scripts/sync-game.mjs` t
 
 ## Enable the Iron & Kin raffle
 
-1. In the existing Apps Script editor, replace `Code.gs` with the updated file, save, and run `setupRaffle`. It creates or reuses the **Phone numbers** tab and logs its link.
-2. Use **Deploy → Manage deployments → Edit → New version → Deploy** on the existing web app. The raffle appears on the recap and does not check the Sessions or Decisions tabs for a matching submission.
+1. Set the study workbook's **General access** to **Restricted**. If the workbook is published through **File → Share → Publish to web**, stop publishing before collecting numbers.
+2. In the existing Apps Script editor, replace `Code.gs` with the updated file, save, and run `setupRaffle`. Approve Google's read-only Drive permission so the script can check sharing. The function creates or reuses the **Phone numbers** tab and logs its link.
+3. Use **Deploy → Manage deployments → Edit → New version → Deploy** on the existing web app. The recap form enables once the collector can verify the workbook is private.
 
-The **Phone numbers** tab accepts only fictional numbers in the reserved 555-0100 through 555-0199 range with a North American area code. It contains one row per distinct number and no quiz identifiers. `setupRaffle` leaves study responses and any entries in the former raffle spreadsheet intact.
+The **Phone numbers** tab stores phone numbers as text, including international prefixes and extensions. It contains one row per distinct number and no quiz identifiers. `setupRaffle` leaves study responses and existing raffle entries intact.
 
 ## Reference documentation
 
